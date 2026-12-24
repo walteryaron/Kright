@@ -110,3 +110,38 @@ public class LanguageManagerTests
     public void IsLatinLanguage_NonLatinScripts(string code)
         => Assert.False(LanguageManager.IsLatinLanguage(code));
 }
+
+public class HotkeyShapeTests
+{
+    private const uint Ctrl = 0x0002, Alt = 0x0001;
+
+    [Theory]
+    [InlineData(Ctrl | Alt, 0x4Bu, true)]    // Ctrl+Alt+K
+    [InlineData(Ctrl, 0x20u, true)]          // Ctrl+Space
+    [InlineData(0u, 0x14u, true)]            // Caps Lock alone
+    [InlineData(0u, 0x7Au, true)]            // F11 alone
+    [InlineData(0u, 0xA3u, true)]            // Right Ctrl alone (tap)
+    [InlineData(0u, 0x41u, false)]           // bare "A" would stop typing
+    [InlineData(0u, 0x20u, false)]           // bare Space
+    [InlineData(0u, 0x0Du, false)]           // bare Enter
+    [InlineData(Ctrl, 0xA3u, false)]         // modifier + modifier is not a hotkey
+    [InlineData(0u, 0u, false)]
+    public void IsAllowed_RejectsKeysThatWouldBreakTyping(uint mods, uint vk, bool expected)
+        => Assert.Equal(expected, HotkeyManager.IsAllowed(mods, vk));
+
+    [Theory]
+    [InlineData(Ctrl | Alt, 0x4Bu, false)]   // RegisterHotKey handles combos
+    [InlineData(0u, 0x14u, true)]            // lone key → hook
+    [InlineData(0u, 0xA3u, true)]            // lone modifier → hook
+    public void NeedsHook_OnlyForLoneKeys(uint mods, uint vk, bool expected)
+        => Assert.Equal(expected, HotkeyManager.NeedsHook(mods, vk));
+
+    [Theory]
+    [InlineData(Ctrl | Alt, 0x4Bu, "Ctrl+Alt+K")]
+    [InlineData(0u, 0x14u, "Caps Lock")]
+    [InlineData(0u, 0x74u, "F5")]
+    [InlineData(0u, 0xA3u, "Right Ctrl")]
+    [InlineData(Ctrl, 0xBAu, "Ctrl+;")]
+    public void Describe_UsesReadableNames(uint mods, uint vk, string expected)
+        => Assert.Equal(expected, HotkeyManager.Describe(mods, vk));
+}
