@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _timer;
     private bool _recording;
     private LayoutSuggestion? _suggestion;
+    private int[]? _detectRuntimeId;   // element the Detect tab last read from
     private DispatcherTimer? _statusTimer;
 
     public MainWindow()
@@ -148,6 +149,7 @@ public partial class MainWindow : Window
             AppLabel.Text = "No field focused";
             return;
         }
+        _detectRuntimeId = field.RuntimeId;
         AppLabel.Text = $"{field.ControlType}  ·  {field.Name}";
         GuessText.Text = field.Guess;
 
@@ -184,7 +186,7 @@ public partial class MainWindow : Window
     private void ReplaceButton_Click(object sender, RoutedEventArgs e)
     {
         if (_suggestion is not { } s) return;
-        bool ok = FocusInspector.TrySetFocusedValue(s.FullReplacement);
+        bool ok = FocusInspector.TrySetFocusedValue(s.FullReplacement, _detectRuntimeId);
         ReplaceResult.Text = ok ? "Replaced ✓" : "Field is read-only — use the global hotkey instead.";
         ReplaceResult.Foreground = ok
             ? System.Windows.Media.Brushes.LightGreen

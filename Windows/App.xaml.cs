@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Media;
 using System.Windows;
 using System.Windows.Forms; // NotifyIcon (tray)
+using Kright.Native;
 using Kright.Services;
 using NetSparkleUpdater;
 using NetSparkleUpdater.Enums;
@@ -143,8 +144,11 @@ public partial class App : Application
 
     public static void FixFocusedLayout()
     {
-        var field = FocusInspector.Focused();
-        if (field is null) { SystemSounds.Beep.Play(); return; }
+        // Pin the window we read from; keystrokes are only ever sent into it.
+        var targetWindow = NativeMethods.GetForegroundWindow();
+        var field = FocusInspector.Focused(withCaret: true);
+        if (field is null || NativeMethods.GetForegroundWindow() != targetWindow)
+        { SystemSounds.Beep.Play(); return; }
 
         // Blind mode: never read or touch a password field.
         if (field.IsPassword) { SystemSounds.Beep.Play(); return; }
@@ -159,11 +163,40 @@ public partial class App : Application
         // user keeps typing in the right layout instead of more gibberish.
         if (s.ToHkl != IntPtr.Zero) LanguageManager.Switch(s.ToHkl);
 
-        if (FocusInspector.TrySetFocusedValue(s.FullReplacement)) return;
+        var runtimeId = field.RuntimeId;
 
-        // Read-only (console/terminal) → keystroke fallback on a background thread.
+        // Swap the text without moving the caret: retype it when the caret is at the
+        // end (what the user just typed), otherwise write the value and restore the
+        // caret — a plain SetValue sends it to the start of the field.
+        var plan = string.IsNullOrEmpty(field.Value)
+            ? new ReplacePlan(ReplaceMode.Keystrokes, s.Original.Length, s.Converted, null)  // console: no readable value
+            : ReplacePlanner.Plan(field.Value, s.Original, s.Converted, field.Caret);
+
+        if (plan.Mode == ReplaceMode.SetValue &&
+            FocusInspector.TrySetFocusedValue(s.FullReplacement, runtimeId, plan.CaretAfter))
+        {
+            // Caret unknown and nothing could restore it: leave it at the end, where
+            // the user was typing, instead of the start the write reset it to.
+            if (plan.CaretToEnd && plan.CaretAfter is null)
+                System.Threading.Tasks.Task.Run(() => KeystrokeReplacer.MoveCaretToEnd(targetWindow, () => FocusInspector.StillFocused(runtimeId)));
+            return;
+        }
+
+        // The value write failed (read-only field). Only backspace + retype when that
+        // is provably safe for this text and caret; otherwise leave the field alone.
+        if (plan.Mode == ReplaceMode.SetValue && !plan.KeystrokeFallbackSafe)
+        { SystemSounds.Beep.Play(); return; }
+
+        // Keystroke path (also the fallback for read-only fields: consoles, terminals).
+        int deleteCount = plan.Mode == ReplaceMode.Keystrokes ? plan.DeleteCount : s.Original.Length;
+        string typeText = plan.Mode == ReplaceMode.Keystrokes ? plan.TypeText : s.Converted;
         System.Threading.Tasks.Task.Run(() =>
-            KeystrokeReplacer.ReplaceLastWord(s.Original.Length, s.Converted));
+        {
+            // The layout was already switched; if we gave up, tell the user.
+            if (!KeystrokeReplacer.ReplaceLastWord(deleteCount, typeText, targetWindow,
+                    () => FocusInspector.StillFocused(runtimeId)))
+                SystemSounds.Beep.Play();
+        });
     }
 
     protected override void OnExit(ExitEventArgs e)

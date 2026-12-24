@@ -65,6 +65,11 @@ internal static class NativeMethods
         public IntPtr dwExtraInfo;
     }
 
+    [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);
+    public const int VK_END = 0x23, VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_CAPITAL = 0x14,
+                     VK_LWIN = 0x5B, VK_RWIN = 0x5C;
+    public const uint LLKHF_INJECTED = 0x10;
+
     // ---- SendInput (keystroke replacement for read-only fields) ----
     [DllImport("user32.dll", SetLastError = true)]
     public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
