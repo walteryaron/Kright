@@ -101,6 +101,15 @@
 
                 <Separator Margin="0,12"/>
 
+                <TextBlock Text="Tray icon" FontWeight="SemiBold"/>
+                <CheckBox x:Name="TrayIconCheck" Margin="0,6,0,0" Foreground="#CCC"
+                          Content="Show Kright icon in the system tray"
+                          Click="TrayIconCheck_Click"/>
+                <TextBlock Foreground="#666" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap"
+                           Text="Kright keeps running and the hotkey keeps working when the icon is hidden. To open Settings again, launch Kright from the Start menu."/>
+
+                <Separator Margin="0,12"/>
+
                 <TextBlock Text="Developer" FontWeight="SemiBold"/>
                 <CheckBox x:Name="DebugCheck" Margin="0,6,0,0" Foreground="#CCC"
                           Content="Debug mode — show the Detect tab" Click="DebugCheck_Click"/>

@@ -13,6 +13,11 @@ public sealed class AppSettings
     // On by default: switch to English on email / URL / password fields.
     public bool AutoEnglishOnLatinFields { get; set; } = true;
 
+    /// <summary>Show the Kright icon in the notification area (system tray). When
+    /// off, the app keeps running (hotkey works); launching Kright again opens
+    /// Settings.</summary>
+    public bool ShowTrayIcon { get; set; } = true;
+
     /// <summary>Show the Detect tab (developer tool). Hidden by default.</summary>
     public bool DebugMode { get; set; } = false;
 
