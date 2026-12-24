@@ -76,6 +76,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var statusItem: NSStatusItem!
     private var settingsPopover: NSPopover?
+    private var settingsWindow: NSWindow?
+
+    /// Whether the menu-bar icon is shown (Settings → "Show icon in menu bar").
+    static var menuBarIconVisible: Bool {
+        UserDefaults.standard.object(forKey: "show_menu_bar_icon") as? Bool ?? true
+    }
     private var onboardingWindow: NSWindow?
     private var cancellables = Set<AnyCancellable>()
 
@@ -107,6 +113,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { Self.autoFixWord(word) }
         }
         setupStatusItem()
+        // Apply the "Show icon in menu bar" setting live, whichever view flipped it.
+        NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.applyMenuBarIconVisibility(userInitiated: true) }
 
         // Blind mode: pause capture and show a slashed-eye icon on password fields.
         Self.privacy.onChange = { [weak self] sensitive in
@@ -285,7 +295,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.action = #selector(handleClick)
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
+        statusItem.isVisible = Self.menuBarIconVisible
+        lastAppliedIconVisible = Self.menuBarIconVisible
         refreshStatusIcon()
+    }
+
+    private var lastAppliedIconVisible = true
+
+    /// Shows/hides the status item. Hiding it takes the Settings popover's anchor
+    /// away, so move Settings into a regular window — that is also how the user
+    /// gets back in (open Kright again from Spotlight/Applications → reopen).
+    private func applyMenuBarIconVisibility(userInitiated: Bool) {
+        let visible = Self.menuBarIconVisible
+        guard visible != lastAppliedIconVisible, statusItem != nil else { return }
+        lastAppliedIconVisible = visible
+        statusItem.isVisible = visible
+        if !visible, userInitiated {
+            settingsPopover?.performClose(nil)
+            DispatchQueue.main.async { [weak self] in self?.showSettingsWindow() }
+        }
+    }
+
+    /// Launching Kright again while it runs (Spotlight, Finder, Dock) lands here —
+    /// the way back to Settings when the menu-bar icon is hidden.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openSettings()
+        return true
     }
 
     /// Picks the menu-bar glyph from the current state: disabled (paused), blind
@@ -358,7 +393,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openSettings() {
         Self.panel.tab = .settings
-        showSettingsPopover()
+        if Self.menuBarIconVisible, statusItem?.button?.window != nil {
+            showSettingsPopover()
+        } else {
+            showSettingsWindow()
+        }
     }
 
     @objc private func quit() {
@@ -372,15 +411,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let settingsSize = NSSize(width: 360, height: 670)
     private static let debugSize = NSSize(width: 460, height: 680)
 
-    /// Shows Settings as a popover anchored to the menu-bar icon (with an arrow
-    /// pointing at it). It sticks to the menu and dismisses when you click away —
-    /// not a draggable floating window.
-    private func showSettingsPopover() {
-        guard let button = statusItem.button else { return }
-        let debug = UserDefaults.standard.bool(forKey: "debug_mode")
-        let size = debug ? Self.debugSize : Self.settingsSize
-
-        settingsPopover?.performClose(nil)
+    private func makeSettingsHost(size: NSSize) -> NSHostingController<some View> {
         let host = NSHostingController(
             rootView: ContentView()
                 .environmentObject(Self.keyboard)
@@ -394,6 +425,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .environmentObject(HotkeyManager.shared)
                 .frame(width: size.width, height: size.height))
         host.preferredContentSize = size
+        return host
+    }
+
+    /// Settings in an ordinary window — used when there is no menu-bar icon to
+    /// anchor the popover to.
+    private func showSettingsWindow() {
+        let debug = UserDefaults.standard.bool(forKey: "debug_mode")
+        let size = debug ? Self.debugSize : Self.settingsSize
+        if let win = settingsWindow {
+            win.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let win = NSWindow(contentViewController: makeSettingsHost(size: size))
+        win.title = "Kright"
+        win.styleMask = [.titled, .closable]
+        win.isReleasedWhenClosed = false
+        win.center()
+        settingsWindow = win
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: win, queue: .main
+        ) { [weak self] _ in self?.settingsWindow = nil }
+        NSApp.activate(ignoringOtherApps: true)
+        win.makeKeyAndOrderFront(nil)
+    }
+
+    /// Shows Settings as a popover anchored to the menu-bar icon (with an arrow
+    /// pointing at it). It sticks to the menu and dismisses when you click away —
+    /// not a draggable floating window.
+    private func showSettingsPopover() {
+        guard let button = statusItem.button else { return }
+        let debug = UserDefaults.standard.bool(forKey: "debug_mode")
+        let size = debug ? Self.debugSize : Self.settingsSize
+
+        settingsPopover?.performClose(nil)
+        let host = makeSettingsHost(size: size)
 
         let pop = NSPopover()
         pop.contentViewController = host
