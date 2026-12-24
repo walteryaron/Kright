@@ -173,6 +173,10 @@ final class KeyboardMonitor: ObservableObject {
 
     /// Maintains `currentPhrase` from real keystrokes.
     private func updateWordBuffer(event: CGEvent, keyCode: Int, flags: CGEventFlags) {
+        // The fix hotkey itself is never typing — and with a hotkey like ⌥K or F5 it
+        // would otherwise be appended to the buffer or trip the idle reset.
+        if HotkeyManager.shared.isHotkeyKeyDown(keyCode: keyCode, flags: flags) { return }
+
         // Shortcuts (incl. our ⌃⌥K hotkey) aren't typing — don't record them. We do
         // NOT clear on ⌘ (that wiped the buffer on ⌘⇧-screenshots, ⌘C, ⌘Tab, …).
         if flags.contains(.maskCommand) || flags.contains(.maskControl) { return }

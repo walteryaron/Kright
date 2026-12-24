@@ -38,7 +38,7 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Fix-layout shortcut").font(.system(size: 12, weight: .semibold))
-                    Text("Press this anywhere to convert the focused field's last word from the wrong keyboard layout — no need to open Kright.")
+                    Text("Press this anywhere to convert the focused field's last word from the wrong keyboard layout — no need to open Kright. Any combination works, or Caps Lock, an F-key, or a single modifier key.")
                         .font(.system(size: 11)).foregroundColor(Color(white: 0.5))
                     HStack {
                         Text(hotkey.recording ? "Press keys…" : hotkey.displayString)
@@ -52,6 +52,12 @@ struct SettingsView: View {
                             hotkey.recording ? hotkey.stopRecording() : hotkey.startRecording()
                         }
                         Spacer()
+                    }
+                    if !hotkey.status.isEmpty {
+                        Text(hotkey.status)
+                            .font(.system(size: 10))
+                            .foregroundColor(hotkey.statusIsError ? .red : Color(white: 0.5))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
                     Divider().padding(.vertical, 4)
