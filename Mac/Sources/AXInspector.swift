@@ -192,10 +192,10 @@ enum AXInspector {
         AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &textSettable)
         if selectable.boolValue, textSettable.boolValue, setSelectedRange(found, on: element),
            AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, new as CFTypeRef) == .success {
-            var v: CFTypeRef?
-            if AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &v) == .success,
-               (v as? String) == expected {
-                setSelectedRange(NSRange(location: newCaret, length: 0), on: element)
+            // Chromium/Electron apply AX writes asynchronously, so an immediate read
+            // still shows the old text — wait for the write to land before judging it.
+            if waitForValue(expected, on: element) {
+                placeCaret(newCaret, on: element)
                 return true
             }
         }
@@ -203,8 +203,31 @@ enum AXInspector {
         // 2) Whole-value write, then restore the caret.
         restoreSelection()
         guard setValue(expected, on: element).ok else { return false }
-        setSelectedRange(NSRange(location: newCaret, length: 0), on: element)
+        _ = waitForValue(expected, on: element)
+        placeCaret(newCaret, on: element)
         return true
+    }
+
+    /// Polls until the element's value equals `expected` (async AX writes), up to ~0.4 s.
+    private static func waitForValue(_ expected: String, on element: AXUIElement) -> Bool {
+        for attempt in 0..<16 {
+            var v: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &v) == .success,
+               (v as? String) == expected { return true }
+            if attempt < 15 { usleep(25_000) }
+        }
+        return false
+    }
+
+    /// Puts the caret at `location` and re-asserts it: rich-text editors re-render
+    /// after a write and can reset the selection to the start a moment later.
+    private static func placeCaret(_ location: Int, on element: AXUIElement) {
+        let target = NSRange(location: location, length: 0)
+        for _ in 0..<5 {
+            setSelectedRange(target, on: element)
+            usleep(40_000)
+            if let now = selectedRange(of: element), now.location == location, now.length == 0 { return }
+        }
     }
 
     /// Writes `text` into the last focused (non-Kright) field. Returns success + error.
