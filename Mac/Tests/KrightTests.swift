@@ -1,4 +1,5 @@
 import XCTest
+import Carbon
 @testable import Kright
 
 /// Pure-logic tests — no OS permissions, input sources, or AX needed.
@@ -129,5 +130,41 @@ final class LayoutConverterPunctuationTests: XCTestCase {
         // Every punctuation key: EN→HE→EN must return to original.
         let keys = ";',./" + "`" + "w"
         XCTAssertEqual(LayoutConverter.heToEnglish(LayoutConverter.enToHebrew(keys)), keys)
+    }
+}
+
+final class HotkeyShapeTests: XCTestCase {
+    private let ctrl = UInt32(controlKey), opt = UInt32(optionKey)
+
+    func testComboWithModifierIsAllowedAndUsesCarbon() {
+        XCTAssertTrue(HotkeyManager.isAllowed(keyCode: UInt32(kVK_ANSI_K), modifiers: ctrl | opt))
+        XCTAssertFalse(HotkeyManager.needsTap(keyCode: UInt32(kVK_ANSI_K), modifiers: ctrl | opt))
+    }
+
+    func testLoneKeysThatAreSafeToUseBare() {
+        XCTAssertTrue(HotkeyManager.isAllowed(keyCode: HotkeyManager.capsLockKeyCode, modifiers: 0))
+        XCTAssertTrue(HotkeyManager.isAllowed(keyCode: UInt32(kVK_F5), modifiers: 0))
+        XCTAssertTrue(HotkeyManager.isAllowed(keyCode: 54 /* right ⌘ */, modifiers: 0))
+        XCTAssertTrue(HotkeyManager.needsTap(keyCode: HotkeyManager.capsLockKeyCode, modifiers: 0))
+        XCTAssertTrue(HotkeyManager.needsTap(keyCode: 54, modifiers: 0))
+    }
+
+    func testBareTypingKeysAreRefused() {
+        XCTAssertFalse(HotkeyManager.isAllowed(keyCode: UInt32(kVK_ANSI_A), modifiers: 0))
+        XCTAssertFalse(HotkeyManager.isAllowed(keyCode: UInt32(kVK_Space), modifiers: 0))
+        XCTAssertFalse(HotkeyManager.isAllowed(keyCode: UInt32(kVK_Return), modifiers: 0))
+        XCTAssertFalse(HotkeyManager.isAllowed(keyCode: 54, modifiers: ctrl))   // modifier + modifier
+    }
+
+    func testNames() {
+        XCTAssertEqual(HotkeyManager.describe(keyCode: HotkeyManager.capsLockKeyCode, carbonModifiers: 0), "⇪ Caps Lock")
+        XCTAssertEqual(HotkeyManager.describe(keyCode: UInt32(kVK_F5), carbonModifiers: 0), "F5")
+        XCTAssertEqual(HotkeyManager.describe(keyCode: 54, carbonModifiers: 0), "Right ⌘")
+        XCTAssertEqual(HotkeyManager.describe(keyCode: UInt32(kVK_Space), carbonModifiers: ctrl), "⌃Space")
+    }
+
+    func testCarbonModifiersFromCGFlags() {
+        XCTAssertEqual(HotkeyManager.carbonModifiers(from: CGEventFlags([.maskControl, .maskAlternate])), ctrl | opt)
+        XCTAssertEqual(HotkeyManager.carbonModifiers(from: CGEventFlags([])), 0)
     }
 }
