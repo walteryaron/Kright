@@ -178,7 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let token = value.trimmingCharacters(in: .whitespacesAndNewlines)
             if !token.isEmpty, !token.contains(where: { $0.isWhitespace }),
                let s = LayoutConverter.suggestPhrase(token), s.isMeaningful,
-               AXInspector.setValue(s.converted, on: element).ok {
+               AXInspector.replace(token, with: s.converted, in: value, on: element) {
                 keyboard.resetWord(to: s.converted)
                 switchKeyboard(to: s)
                 return
@@ -195,11 +195,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         if let (element, value) = AXInspector.focusedValue() {
-            if let range = value.range(of: typed, options: .backwards) {
-                // Buffer matches the field — a clean AX write that swaps just that
-                // run inside the value.
-                let full = value.replacingCharacters(in: range, with: s.converted)
-                if AXInspector.setValue(full, on: element).ok {
+            if value.contains(typed) {
+                // Buffer matches the field — swap just that run inside the value,
+                // keeping the caret where it was (no jump to the field's start).
+                if AXInspector.replace(typed, with: s.converted, in: value, on: element) {
                     keyboard.resetWord(to: s.converted)
                     switchKeyboard(to: s)
                     return
@@ -255,9 +254,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Editable field: swap the just-typed word in the value (space untouched).
         if let (element, value) = AXInspector.focusedValue() {
-            if let range = value.range(of: word, options: .backwards) {
-                let full = value.replacingCharacters(in: range, with: s.converted)
-                if AXInspector.setValue(full, on: element).ok {
+            if value.contains(word) {
+                if AXInspector.replace(word, with: s.converted, in: value, on: element) {
                     keyboard.resetWord(); switchKeyboard(to: s); return
                 }
             } else if !value.isEmpty {

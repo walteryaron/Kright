@@ -126,6 +126,87 @@ enum AXInspector {
         return (err == .success, describe(error: err))
     }
 
+    // MARK: - Caret-preserving replace
+
+    /// The element's current selection / caret as a UTF-16 range, if exposed.
+    static func selectedRange(of element: AXUIElement) -> NSRange? {
+        var v: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &v) == .success,
+              let raw = v, CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
+        var range = CFRange(location: 0, length: 0)
+        guard AXValueGetValue(raw as! AXValue, .cfRange, &range), range.location >= 0 else { return nil }
+        return NSRange(location: range.location, length: range.length)
+    }
+
+    @discardableResult
+    static func setSelectedRange(_ range: NSRange, on element: AXUIElement) -> Bool {
+        var cf = CFRange(location: range.location, length: range.length)
+        guard let value = AXValueCreate(.cfRange, &cf) else { return false }
+        return AXUIElementSetAttributeValue(
+            element, kAXSelectedTextRangeAttribute as CFString, value) == .success
+    }
+
+    /// Where the caret should land after `old` (at `found`) is replaced by `new`
+    /// while it sat at `caret`. Pure, so it can be unit-tested.
+    static func caretAfterReplace(caret: Int?, found: NSRange, newLength: Int) -> Int {
+        let end = found.location + found.length
+        guard let caret else { return found.location + newLength }
+        if caret >= end { return caret + (newLength - found.length) }
+        if caret > found.location { return found.location + newLength }
+        return caret
+    }
+
+    /// Replaces the last occurrence of `old` (preferring one that ends at/before the
+    /// caret) with `new` inside `element`, keeping the caret where the user left it.
+    ///
+    /// Writing the whole AXValue makes most apps reset the caret to the start of the
+    /// field — the "word jumps to the first position" bug. So we first try to
+    /// replace only that range through the selection (the caret naturally ends up
+    /// after the new text) and verify it took; otherwise we write the whole value
+    /// and put the caret back ourselves.
+    static func replace(_ old: String, with new: String, in value: String,
+                        on element: AXUIElement) -> Bool {
+        let ns = value as NSString
+        let caret = selectedRange(of: element)
+        let limit = min(ns.length, (caret?.location ?? ns.length) + (caret?.length ?? 0))
+        var found = ns.range(of: old, options: .backwards, range: NSRange(location: 0, length: limit))
+        if found.location == NSNotFound {
+            found = ns.range(of: old, options: .backwards)
+        }
+        guard found.location != NSNotFound else { return false }
+
+        let expected = ns.replacingCharacters(in: found, with: new)
+        let newCaret = caretAfterReplace(caret: caret?.location, found: found,
+                                         newLength: (new as NSString).length)
+
+        // Put the user's selection/caret back if we bail out after touching it —
+        // a leftover selection would make a fallback's first Backspace delete the word.
+        let restoreSelection = {
+            _ = setSelectedRange(caret ?? NSRange(location: found.location + found.length, length: 0), on: element)
+        }
+
+        // 1) Selection-based replace: select just the old text and type over it.
+        var selectable: DarwinBoolean = false
+        var textSettable: DarwinBoolean = false
+        AXUIElementIsAttributeSettable(element, kAXSelectedTextRangeAttribute as CFString, &selectable)
+        AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &textSettable)
+        if selectable.boolValue, textSettable.boolValue, setSelectedRange(found, on: element),
+           AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, new as CFTypeRef) == .success {
+            var v: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &v) == .success,
+               (v as? String) == expected {
+                setSelectedRange(NSRange(location: newCaret, length: 0), on: element)
+                return true
+            }
+        }
+
+        // 2) Whole-value write, then restore the caret.
+        restoreSelection()
+        guard setValue(expected, on: element).ok else { return false }
+        setSelectedRange(NSRange(location: newCaret, length: 0), on: element)
+        return true
+    }
+
     /// Writes `text` into the last focused (non-Kright) field. Returns success + error.
     static func setFocusedValue(_ text: String) -> (ok: Bool, error: String) {
         guard AXIsProcessTrusted() else { return (false, "not trusted") }

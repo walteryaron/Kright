@@ -34,6 +34,25 @@ final class LayoutConverterTests: XCTestCase {
     }
 }
 
+final class CaretAfterReplaceTests: XCTestCase {
+    func testCaretAfterTheReplacedWordMovesByLengthDelta() {
+        // "abc def|" → replace "def" (3..6) with "xy": caret 7→ 6 (shifts by -1).
+        XCTAssertEqual(AXInspector.caretAfterReplace(caret: 7, found: NSRange(location: 4, length: 3), newLength: 2), 6)
+    }
+
+    func testCaretInsideTheWordLandsAfterTheNewText() {
+        XCTAssertEqual(AXInspector.caretAfterReplace(caret: 5, found: NSRange(location: 4, length: 3), newLength: 3), 7)
+    }
+
+    func testCaretBeforeTheWordIsUntouched() {
+        XCTAssertEqual(AXInspector.caretAfterReplace(caret: 2, found: NSRange(location: 4, length: 3), newLength: 5), 2)
+    }
+
+    func testUnknownCaretEndsAfterTheNewText() {
+        XCTAssertEqual(AXInspector.caretAfterReplace(caret: nil, found: NSRange(location: 4, length: 3), newLength: 3), 7)
+    }
+}
+
 final class LanguageModelTests: XCTestCase {
 
     func testBundledModelsPresent() {
