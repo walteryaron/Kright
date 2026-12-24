@@ -59,6 +59,46 @@ final class LanguageModelTests: XCTestCase {
     }
 }
 
+final class WordValidatorTests: XCTestCase {
+    func testWordCoreDropsTypedPunctuation() {
+        XCTAssertEqual(GibberishDetector.wordCore(of: "приветб", matching: "ghbdtn,"), "привет")
+        XCTAssertEqual(GibberishDetector.wordCore(of: "привет", matching: "ghbdtn"), "привет")
+    }
+
+    func testSystemDictionaryKnowsCommonWords() throws {
+        guard WordValidator.spellLanguage(for: "ru") != nil else { throw XCTSkip("no ru dictionary") }
+        XCTAssertEqual(WordValidator.isValid("еще", lang: "ru"), true)
+        XCTAssertEqual(WordValidator.isValid("ghbdtn", lang: "en"), false)
+    }
+
+    /// Regression: short real Russian words ("еще", "был", "оно", "поэтому") must
+    /// never be reported as wrong-layout, while real wrong-layout words still are.
+    func testRealRussianWordsAreNotLayoutMistakes() throws {
+        let sources = KeyboardLanguage.enabledSources()
+        guard sources.contains(where: { $0.lang.hasPrefix("en") }),
+              sources.contains(where: { $0.lang.hasPrefix("ru") }),
+              WordValidator.spellLanguage(for: "ru") != nil else {
+            throw XCTSkip("needs English + Russian layouts and the ru dictionary")
+        }
+        let detector = GibberishDetector.shared
+        let deadline = Date().addingTimeInterval(20)
+        while !detector.ready, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        XCTAssertTrue(detector.ready)
+
+        func wrong(_ w: String) -> Bool {
+            guard let s = LayoutConverter.suggest(w), s.isMeaningful else { return false }
+            return detector.looksWrongLayout(typed: w, converted: s.converted,
+                                             fromLang: s.fromLang, toLang: s.toLang).wrong
+        }
+        for w in ["еще", "был", "оно", "поэтому", "что", "это", "привет", "Еще", "еще."] {
+            XCTAssertFalse(wrong(w), "\(w) is a real word, not a layout mistake")
+        }
+        for w in ["ghbdtn", "ghbdtn,", "gj'njve"] {
+            XCTAssertTrue(wrong(w), "\(w) is Russian typed on the English layout")
+        }
+    }
+}
+
 final class KeyboardLanguageTests: XCTestCase {
 
     func testLatinLanguages() {

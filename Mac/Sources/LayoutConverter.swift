@@ -56,6 +56,20 @@ enum LayoutConverter {
         return build(unit: phrase, within: phrase)
     }
 
+    /// The non-English layout to convert to/from. With several (Russian + Hebrew…)
+    /// a non-Latin word belongs to the layout whose keys actually produce its
+    /// letters — not blindly the first one, which mangles the other script.
+    private static func pickOther(for letters: [Character], typedIsLatin: Bool) -> InputSource? {
+        let candidates = KeyboardLanguage.enabledSources().filter { !$0.lang.hasPrefix("en") }
+        guard candidates.count > 1, !typedIsLatin else { return candidates.first }
+        let wanted = Set(letters.map { Character($0.lowercased()) })
+        func coverage(_ src: InputSource) -> Int {
+            let produced = Set(KeyboardLayoutMap.forwardMap(src.id).values.compactMap { $0.first })
+            return wanted.filter { produced.contains($0) }.count
+        }
+        return candidates.max { coverage($0) < coverage($1) }
+    }
+
     /// Shared core: decide the conversion direction from the letters in `unit`,
     /// convert the whole `unit` (spaces and other non-mapped chars pass through),
     /// and rebuild `fullText` with `unit` swapped in place.
@@ -77,7 +91,7 @@ enum LayoutConverter {
         // Hebrew w → ׳). The built-in table is a Hebrew-only fallback for when a
         // source's layout data can't be read.
         let english = KeyboardLanguage.firstEnglish()
-        let other = KeyboardLanguage.firstNonEnglish()
+        let other = pickOther(for: Array(letters), typedIsLatin: typedIsLatin)
 
         let convertedOpt: String?
         let from: String, to: String, toID: String?, fromLang: String, toLang: String
