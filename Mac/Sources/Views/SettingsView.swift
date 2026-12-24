@@ -10,6 +10,7 @@ struct SettingsView: View {
     @EnvironmentObject var hotkey: HotkeyManager
     @AppStorage("debug_mode") private var debugMode = false
     @AppStorage("auto_fix") private var autoFix = false
+    @AppStorage("show_menu_bar_icon") private var showMenuBarIcon = true
     @State private var sources: [InputSource] = KeyboardLanguage.enabledSources()
     @State private var addSourceID: String = KeyboardLanguage.firstLatin()?.id ?? ""
     @State private var addStatus: String = ""
@@ -229,6 +230,18 @@ struct SettingsView: View {
                         Text(contactStatus)
                             .font(.system(size: 10)).foregroundColor(Color(white: 0.45))
                     }
+
+                    Divider().padding(.vertical, 4)
+
+                    Text("Menu bar").font(.system(size: 12, weight: .semibold))
+                    Toggle(isOn: $showMenuBarIcon) {
+                        Text("Show Kright icon in the menu bar")
+                            .font(.system(size: 11)).foregroundColor(Color(white: 0.75))
+                    }
+                    .toggleStyle(.switch)
+                    Text("Kright keeps running and the hotkey keeps working when the icon is hidden. To open Settings again, launch Kright from Spotlight or Applications.")
+                        .font(.system(size: 10)).foregroundColor(Color(white: 0.45))
+                        .fixedSize(horizontal: false, vertical: true)
 
                     Divider().padding(.vertical, 4)
 
