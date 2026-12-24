@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 
 /// A character **bigram (Markov) model**: scores how plausible a word's
 /// letter-transitions are for a language. Tiny — an n×n log-probability table.
@@ -107,6 +108,19 @@ final class GibberishDetector {
         }
     }
 
+    /// `converted` without the punctuation typed around the word: the layout swap
+    /// maps keys 1:1, so "ghbdtn," → "приветб" carries a letter ("б") where the
+    /// typed text only had a comma. Slice off as many characters at each end as
+    /// `typed` has non-letters there, so the dictionary sees just "привет".
+    static func wordCore(of converted: String, matching typed: String) -> String {
+        let t = Array(typed), c = Array(converted)
+        guard t.count == c.count else { return converted }
+        var lo = 0, hi = t.count
+        while lo < hi, !t[lo].isLetter { lo += 1 }
+        while hi > lo, !t[hi - 1].isLetter { hi -= 1 }
+        return String(c[lo..<hi])
+    }
+
     /// The model for a BCP-47 language code (English is the runtime-trained one).
     private func model(for lang: String) -> BigramModel? {
         let code = String(lang.lowercased().prefix(2))
@@ -122,8 +136,53 @@ final class GibberishDetector {
         guard let src = model(for: fromLang), let dst = model(for: toLang) else { return (false, 0) }
         let typedScore = src.score(typed)        // is `typed` a real word in its language?
         let convScore = dst.score(converted)     // is the conversion a real word in the other?
-        let wrong = convScore > dst.threshold && typedScore < src.threshold
+        var wrong = convScore > dst.threshold && typedScore < src.threshold
         let conf = (dst.confidence(convScore) + (1 - src.confidence(typedScore))) / 2
-        return (wrong, conf)
+
+        // The bigram model alone can't tell a short real word from gibberish
+        // ("еще" → "tot", "был" → ",sk" both pass). A real dictionary is the final
+        // say: a word that IS valid in the language it was typed in is never a layout
+        // mistake, and a conversion that is NOT a valid word in the target language
+        // isn't worth making. Languages without a system dictionary fall back to the
+        // bigram verdict alone.
+        if wrong {
+            if WordValidator.isValid(typed, lang: fromLang) == true { wrong = false }
+            else if WordValidator.isValid(Self.wordCore(of: converted, matching: typed), lang: toLang) == false {
+                wrong = false
+            }
+        }
+        return (wrong, wrong ? conf : 0)
+    }
+}
+
+/// Dictionary check backed by the system spell checker (`NSSpellChecker`), used to
+/// veto bigram-model guesses. On-device, no network.
+enum WordValidator {
+    private static var languageCache: [String: String?] = [:]
+
+    /// The spell-checker language matching a BCP-47 code ("ru" → "ru" / "ru_RU"),
+    /// or nil when this Mac has no dictionary for it.
+    static func spellLanguage(for lang: String) -> String? {
+        let code = String(lang.lowercased().prefix(2))
+        guard !code.isEmpty else { return nil }
+        if let cached = languageCache[code] { return cached }
+        let found = NSSpellChecker.shared.availableLanguages.first {
+            $0.lowercased() == code || $0.lowercased().hasPrefix(code + "_") || $0.lowercased().hasPrefix(code + "-")
+        }
+        languageCache[code] = found
+        return found
+    }
+
+    /// true = a real word, false = not a word, nil = no dictionary to ask. Only
+    /// the letters (and inner apostrophes/hyphens) are judged, so trailing
+    /// punctuation typed with the word ("еще.", "tot,") doesn't matter.
+    static func isValid(_ word: String, lang: String) -> Bool? {
+        guard let language = spellLanguage(for: lang) else { return nil }
+        let core = word.trimmingCharacters(in: CharacterSet.letters.inverted)
+        guard !core.isEmpty else { return nil }
+        let checker = NSSpellChecker.shared
+        let range = checker.checkSpelling(of: core, startingAt: 0, language: language,
+                                          wrap: false, inSpellDocumentWithTag: 0, wordCount: nil)
+        return range.location == NSNotFound
     }
 }
