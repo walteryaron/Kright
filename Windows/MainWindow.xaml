@@ -48,7 +48,7 @@
             <ScrollViewer VerticalScrollBarVisibility="Auto">
             <StackPanel Margin="16">
                 <TextBlock Text="Fix-layout shortcut" FontWeight="SemiBold"/>
-                <TextBlock Text="Press this anywhere to fix the focused field's last word."
+                <TextBlock Text="Press this anywhere to fix the focused field's last word. Use any combination, Caps Lock, an F-key, or a single modifier key."
                            Foreground="#888" FontSize="11" Margin="0,2,0,6" TextWrapping="Wrap"/>
                 <StackPanel Orientation="Horizontal">
                     <Border Background="#1F1F1F" CornerRadius="6" Padding="10,5">
@@ -56,6 +56,8 @@
                     </Border>
                     <Button x:Name="RecordButton" Content="Change…" Margin="8,0,0,0" Click="RecordButton_Click"/>
                 </StackPanel>
+                <TextBlock x:Name="HotkeyStatus" FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"
+                           Visibility="Collapsed"/>
 
                 <Separator Margin="0,12"/>
 

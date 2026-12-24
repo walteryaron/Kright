@@ -48,7 +48,7 @@ Catalyst, not WebView2.
 | `UCKeyTranslate` | `ToUnicodeEx` — `Services/KeyboardLayoutMap.cs` |
 | Accessibility (AXUIElement) | UI Automation — `Services/FocusInspector.cs` |
 | TIS input sources | `GetKeyboardLayoutList` — `Services/LanguageManager.cs` |
-| `RegisterEventHotKey` | `RegisterHotKey` — `Services/HotkeyManager.cs` |
+| `RegisterEventHotKey` | `RegisterHotKey` — `Services/HotkeyManager.cs` (a lone key such as Caps Lock, or a lone modifier tap, uses a narrow `WH_KEYBOARD_LL` hook that looks at that one key code only, installed just for those hotkeys) |
 | AX value write | UIA `ValuePattern.SetValue` |
 | Keystroke fallback (Terminal) | `SendInput` + `KEYEVENTF_UNICODE` — `Services/KeystrokeReplacer.cs` |
 | Auto-language enforcer | `Services/FocusLanguageEnforcer.cs` |

@@ -195,9 +195,23 @@ public partial class MainWindow : Window
 
     private void RecordButton_Click(object sender, RoutedEventArgs e)
     {
-        _recording = !_recording;
-        RecordButton.Content = _recording ? "Press keys… (Esc to cancel)" : "Change…";
-        HotkeyText.Text = _recording ? "…" : App.Hotkey.DisplayString;
+        if (_recording) StopRecording(); else StartRecording();
+    }
+
+    // A lone modifier or Caps Lock is only a candidate until it is released with no
+    // other key pressed — the user may be starting a chord like Ctrl+Alt+K.
+    private Key? _pendingLoneKey;
+    private bool _capsWasOn;
+
+    private void StartRecording()
+    {
+        _recording = true;
+        _pendingLoneKey = null;
+        _capsWasOn = Keyboard.IsKeyToggled(Key.CapsLock);
+        App.Hotkey.Suspended = true;      // the old hotkey must not fire or swallow keys now
+        RecordButton.Content = "Cancel (Esc)";
+        HotkeyText.Text = "Press the new shortcut…";
+        SetHotkeyStatus("Any combination, or Caps Lock, F1–F24, or a single modifier (e.g. Right Ctrl).", error: false);
     }
 
     protected override void OnPreviewKeyDown(System.Windows.Input.KeyEventArgs e)
@@ -206,41 +220,87 @@ public partial class MainWindow : Window
         e.Handled = true;
 
         // When Alt is held, the key arrives as Key.System with the real key in
-        // SystemKey — resolve that first so the guard below sees the actual key.
+        // SystemKey — resolve that first so the checks below see the actual key.
         Key key = e.Key == Key.System ? e.SystemKey : e.Key;
 
         if (key == Key.Escape) { StopRecording(); return; }
+        if (key is Key.System or Key.None or Key.DeadCharProcessed) return;
 
-        // Ignore lone modifier presses (incl. when they arrive via Key.System).
-        if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt
-            or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin
-            or Key.System or Key.None) return;
+        if (IsModifier(key) || key == Key.CapsLock)
+        {
+            // Wait for the release to know whether it was a lone tap.
+            if (!e.IsRepeat && _pendingLoneKey is null) _pendingLoneKey = key;
+            return;
+        }
+        _pendingLoneKey = null;
 
         // Read each modifier's physical key state directly (both L/R variants).
         // This is more reliable than Keyboard.Modifiers when Alt routes the event
         // through Key.System, and on layouts where AltGr reports as Ctrl+Alt.
         uint fs = 0;
-        bool ctrl = Keyboard.IsKeyDown(Key.LeftCtrl) || Keyboard.IsKeyDown(Key.RightCtrl);
-        bool alt = Keyboard.IsKeyDown(Key.LeftAlt) || Keyboard.IsKeyDown(Key.RightAlt);
-        bool shift = Keyboard.IsKeyDown(Key.LeftShift) || Keyboard.IsKeyDown(Key.RightShift);
-        bool win = Keyboard.IsKeyDown(Key.LWin) || Keyboard.IsKeyDown(Key.RWin);
-        if (ctrl) fs |= NativeMethods.MOD_CONTROL;
-        if (alt) fs |= NativeMethods.MOD_ALT;
-        if (shift) fs |= NativeMethods.MOD_SHIFT;
-        if (win) fs |= NativeMethods.MOD_WIN;
+        if (Keyboard.IsKeyDown(Key.LeftCtrl) || Keyboard.IsKeyDown(Key.RightCtrl)) fs |= NativeMethods.MOD_CONTROL;
+        if (Keyboard.IsKeyDown(Key.LeftAlt) || Keyboard.IsKeyDown(Key.RightAlt)) fs |= NativeMethods.MOD_ALT;
+        if (Keyboard.IsKeyDown(Key.LeftShift) || Keyboard.IsKeyDown(Key.RightShift)) fs |= NativeMethods.MOD_SHIFT;
+        if (Keyboard.IsKeyDown(Key.LWin) || Keyboard.IsKeyDown(Key.RWin)) fs |= NativeMethods.MOD_WIN;
 
-        uint vk = (uint)KeyInterop.VirtualKeyFromKey(key);
+        TryCommit(fs, (uint)KeyInterop.VirtualKeyFromKey(key));
+    }
 
-        if (fs == 0) return; // require a modifier
-        App.Hotkey.Update(fs, vk);
+    protected override void OnPreviewKeyUp(System.Windows.Input.KeyEventArgs e)
+    {
+        if (!_recording) { base.OnPreviewKeyUp(e); return; }
+        e.Handled = true;
+
+        Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (_pendingLoneKey is Key lone && key == lone)
+        {
+            _pendingLoneKey = null;
+            // Pressing Caps Lock while recording toggled it; put it back as it was.
+            bool restoreCaps = lone == Key.CapsLock && Keyboard.IsKeyToggled(Key.CapsLock) != _capsWasOn;
+            TryCommit(0, (uint)KeyInterop.VirtualKeyFromKey(lone));
+            if (restoreCaps) HotkeyManager.TapKey((ushort)HotkeyManager.CapsLockVk);
+        }
+    }
+
+    private static bool IsModifier(Key k) =>
+        k is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt
+          or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin;
+
+    /// <returns>true if the shortcut was accepted and saved.</returns>
+    private bool TryCommit(uint modifiers, uint vk)
+    {
+        if (!HotkeyManager.IsAllowed(modifiers, vk))
+        {
+            SetHotkeyStatus($"\"{HotkeyManager.Describe(modifiers, vk)}\" can't be used alone — it would stop working for typing. Add Ctrl, Alt, Shift or Win.", error: true);
+            return false;
+        }
+        App.Hotkey.Suspended = false;
+        if (!App.Hotkey.Update(modifiers, vk))
+        {
+            App.Hotkey.Suspended = true;   // stay in recording mode so they can pick another
+            SetHotkeyStatus($"{HotkeyManager.Describe(modifiers, vk)} is already used by another app — pick a different one.", error: true);
+            return false;
+        }
         StopRecording();
+        SetHotkeyStatus($"Shortcut set to {App.Hotkey.DisplayString}.", error: false);
+        return true;
     }
 
     private void StopRecording()
     {
         _recording = false;
+        _pendingLoneKey = null;
+        App.Hotkey.Suspended = false;
         RecordButton.Content = "Change…";
         HotkeyText.Text = App.Hotkey.DisplayString;
+    }
+
+    private void SetHotkeyStatus(string text, bool error)
+    {
+        HotkeyStatus.Text = text;
+        HotkeyStatus.Foreground = error ? System.Windows.Media.Brushes.IndianRed
+                                        : new SolidColorBrush(Color.FromRgb(0x88, 0x88, 0x88));
+        HotkeyStatus.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void AutoLangCheck_Click(object sender, RoutedEventArgs e)
