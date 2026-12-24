@@ -27,6 +27,79 @@ public class LayoutConverterTests
         => Assert.Equal(expected, LayoutConverter.IsLatin(c));
 }
 
+public class ReplacePlannerTests
+{
+    [Fact]
+    public void WordAtEndWithCaretAtEnd_RetypesSoCaretStays()
+    {
+        var p = ReplacePlanner.Plan("hello ghbdtn", "ghbdtn", "привет", 12);
+        Assert.Equal(ReplaceMode.Keystrokes, p.Mode);
+        Assert.Equal(6, p.DeleteCount);
+        Assert.Equal("привет", p.TypeText);
+    }
+
+    [Fact]
+    public void TrailingSpace_IsRetypedToo()
+    {
+        var p = ReplacePlanner.Plan("ghbdtn ", "ghbdtn", "привет", 7);
+        Assert.Equal(ReplaceMode.Keystrokes, p.Mode);
+        Assert.Equal(7, p.DeleteCount);
+        Assert.Equal("привет ", p.TypeText);
+    }
+
+    [Fact]
+    public void CaretInTheMiddle_WritesValueAndRestoresCaret()
+    {
+        var p = ReplacePlanner.Plan("ghbdtn world", "ghbdtn", "привет", 6);
+        Assert.Equal(ReplaceMode.SetValue, p.Mode);
+        Assert.Equal(6, p.CaretAfter);
+    }
+
+    [Fact]
+    public void LongUnit_FallsBackToSetValueWithCaretAtEnd()
+    {
+        var text = new string('a', 60);
+        var p = ReplacePlanner.Plan(text, text, new string('б', 60), 60);
+        Assert.Equal(ReplaceMode.SetValue, p.Mode);
+        Assert.Equal(60, p.CaretAfter);
+    }
+
+    [Fact]
+    public void NewlineAfterUnit_IsNeverBackspaced()
+    {
+        var p = ReplacePlanner.Plan("ghbdtn\r\n", "ghbdtn", "привет", 8);
+        Assert.Equal(ReplaceMode.SetValue, p.Mode);
+    }
+
+    [Fact]
+    public void UnknownCaret_NeverBackspacesBlind()
+    {
+        var p = ReplacePlanner.Plan("hello ghbdtn", "ghbdtn", "привет", null);
+        Assert.Equal(ReplaceMode.SetValue, p.Mode);
+        Assert.True(p.CaretToEnd);
+    }
+
+    [Fact]
+    public void KeystrokeFallback_IsOnlySafeForTheTailOfTheField()
+    {
+        // Known caret in the middle: if the value write fails, do NOT backspace.
+        Assert.False(ReplacePlanner.Plan("ghbdtn world", "ghbdtn", "привет", 6).KeystrokeFallbackSafe);
+        // Unknown caret but the unit is the tail: fine, same as before.
+        Assert.True(ReplacePlanner.Plan("hello ghbdtn", "ghbdtn", "привет", null).KeystrokeFallbackSafe);
+        // Long units are never retyped.
+        var text = new string('a', 60);
+        Assert.False(ReplacePlanner.Plan(text, text, new string('б', 60), null).KeystrokeFallbackSafe);
+    }
+
+    [Fact]
+    public void UnknownCaret_WithTextAfterUnit_IsLeftAlone()
+    {
+        var p = ReplacePlanner.Plan("ghbdtn world", "ghbdtn", "привет", null);
+        Assert.Equal(ReplaceMode.SetValue, p.Mode);
+        Assert.False(p.CaretToEnd);
+    }
+}
+
 public class LanguageModelTests
 {
     [Theory]
