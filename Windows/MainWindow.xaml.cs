@@ -34,6 +34,7 @@ public partial class MainWindow : Window
         HotkeyText.Text = App.Hotkey.DisplayString;
         AutoLangCheck.IsChecked = App.Enforcer.Enabled;
 
+        TrayIconCheck.IsChecked = AppSettings.Current.ShowTrayIcon;
         DebugCheck.IsChecked = AppSettings.Current.DebugMode;
         ApplyDebugMode(AppSettings.Current.DebugMode);
 
@@ -245,6 +246,9 @@ public partial class MainWindow : Window
 
     private void AutoLangCheck_Click(object sender, RoutedEventArgs e)
         => App.Enforcer.Enabled = AutoLangCheck.IsChecked == true;
+
+    private void TrayIconCheck_Click(object sender, RoutedEventArgs e)
+        => App.SetTrayVisible(TrayIconCheck.IsChecked == true);
 
     private void DebugCheck_Click(object sender, RoutedEventArgs e)
     {
