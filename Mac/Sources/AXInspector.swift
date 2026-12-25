@@ -126,6 +126,136 @@ enum AXInspector {
         return (err == .success, describe(error: err))
     }
 
+    // MARK: - Caret-preserving replace
+
+    /// The element's current selection / caret as a UTF-16 range, if exposed.
+    static func selectedRange(of element: AXUIElement) -> NSRange? {
+        var v: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &v) == .success,
+              let raw = v, CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
+        var range = CFRange(location: 0, length: 0)
+        guard AXValueGetValue(raw as! AXValue, .cfRange, &range), range.location >= 0 else { return nil }
+        return NSRange(location: range.location, length: range.length)
+    }
+
+    @discardableResult
+    static func setSelectedRange(_ range: NSRange, on element: AXUIElement) -> Bool {
+        var cf = CFRange(location: range.location, length: range.length)
+        guard let value = AXValueCreate(.cfRange, &cf) else { return false }
+        return AXUIElementSetAttributeValue(
+            element, kAXSelectedTextRangeAttribute as CFString, value) == .success
+    }
+
+    /// Where the caret should land after `old` (at `found`) is replaced by `new`
+    /// while it sat at `caret`. Pure, so it can be unit-tested.
+    static func caretAfterReplace(caret: Int?, found: NSRange, newLength: Int) -> Int {
+        let end = found.location + found.length
+        guard let caret else { return found.location + newLength }
+        if caret >= end { return caret + (newLength - found.length) }
+        if caret > found.location { return found.location + newLength }
+        return caret
+    }
+
+    /// Processes whose AXSelectedText write reports success but changes nothing
+    /// (some Chromium editors) — they go straight to the whole-value write.
+    private static var selectedTextIgnored = Set<pid_t>()
+
+    /// Replaces the last occurrence of `old` (preferring one that ends at/before the
+    /// caret) with `new` inside `element`, keeping the caret where the user left it.
+    ///
+    /// Writing the whole AXValue makes most apps reset the caret to the start of the
+    /// field — the "word jumps to the first position" bug. So we first try to
+    /// replace only that range through the selection (the caret naturally ends up
+    /// after the new text) and verify it took; otherwise we write the whole value
+    /// and put the caret back ourselves.
+    static func replace(_ old: String, with new: String, in value: String,
+                        on element: AXUIElement) -> Bool {
+        let ns = value as NSString
+        let caret = selectedRange(of: element)
+        let limit = min(ns.length, (caret?.location ?? ns.length) + (caret?.length ?? 0))
+        var found = ns.range(of: old, options: .backwards, range: NSRange(location: 0, length: limit))
+        if found.location == NSNotFound {
+            found = ns.range(of: old, options: .backwards)
+        }
+        guard found.location != NSNotFound else { return false }
+
+        let expected = ns.replacingCharacters(in: found, with: new)
+        let newCaret = caretAfterReplace(caret: caret?.location, found: found,
+                                         newLength: (new as NSString).length)
+
+        // Put the user's selection/caret back if we bail out after touching it —
+        // a leftover selection would make a fallback's first Backspace delete the word.
+        let restoreSelection = {
+            _ = setSelectedRange(caret ?? NSRange(location: found.location + found.length, length: 0), on: element)
+        }
+
+        // 1) Selection-based replace: select just the old text and type over it.
+        var selectable: DarwinBoolean = false
+        var textSettable: DarwinBoolean = false
+        AXUIElementIsAttributeSettable(element, kAXSelectedTextRangeAttribute as CFString, &selectable)
+        AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &textSettable)
+        var pid: pid_t = 0
+        AXUIElementGetPid(element, &pid)
+        if !selectedTextIgnored.contains(pid),
+           selectable.boolValue, textSettable.boolValue, setSelectedRange(found, on: element),
+           AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, new as CFTypeRef) == .success {
+            // Chromium/Electron apply AX writes asynchronously, so an immediate read
+            // still shows the old text — wait briefly for it to land. Some Chromium
+            // editors report success but ignore AXSelectedText entirely, so keep this
+            // short and fall through to the whole-value write.
+            if waitForValue(expected, on: element, timeoutMs: 80) {
+                placeCaret(newCaret, on: element)
+                return true
+            }
+            // Nothing changed at all → this app ignores the write; don't wait on it again.
+            var now: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &now) == .success,
+               (now as? String) == value { selectedTextIgnored.insert(pid) }
+        }
+
+        // 2) Whole-value write, then restore the caret.
+        restoreSelection()
+        guard setValue(expected, on: element).ok else { return false }
+        _ = waitForValue(expected, on: element)
+        placeCaret(newCaret, on: element)
+        return true
+    }
+
+    /// Polls until the element's value equals `expected` (async AX writes).
+    /// The first read is immediate, so synchronous apps (AppKit) pay nothing.
+    private static func waitForValue(_ expected: String, on element: AXUIElement,
+                                     timeoutMs: UInt64 = 400) -> Bool {
+        let deadline = DispatchTime.now().uptimeNanoseconds + timeoutMs * 1_000_000
+        var sleepUs: useconds_t = 2_000
+        while true {
+            var v: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &v) == .success,
+               (v as? String) == expected { return true }
+            if DispatchTime.now().uptimeNanoseconds >= deadline { return false }
+            usleep(sleepUs)
+            sleepUs = min(sleepUs * 2, 20_000)
+        }
+    }
+
+    /// Puts the caret at `location`. Rich-text editors (Chromium contenteditable) can
+    /// reset the selection to the start a moment after a write, so when the first
+    /// read-back doesn't match we keep re-asserting it briefly. Synchronous apps
+    /// match on the first read and return at once.
+    private static func placeCaret(_ location: Int, on element: AXUIElement) {
+        let target = NSRange(location: location, length: 0)
+        func landed() -> Bool {
+            guard let now = selectedRange(of: element) else { return true }
+            return now.location == location && now.length == 0
+        }
+        setSelectedRange(target, on: element)
+        if landed() { return }
+        for _ in 0..<6 {
+            usleep(15_000)
+            setSelectedRange(target, on: element)
+            if landed() { return }
+        }
+    }
+
     /// Writes `text` into the last focused (non-Kright) field. Returns success + error.
     static func setFocusedValue(_ text: String) -> (ok: Bool, error: String) {
         guard AXIsProcessTrusted() else { return (false, "not trusted") }
