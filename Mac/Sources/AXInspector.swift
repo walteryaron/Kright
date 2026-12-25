@@ -156,6 +156,10 @@ enum AXInspector {
         return caret
     }
 
+    /// Processes whose AXSelectedText write reports success but changes nothing
+    /// (some Chromium editors) — they go straight to the whole-value write.
+    private static var selectedTextIgnored = Set<pid_t>()
+
     /// Replaces the last occurrence of `old` (preferring one that ends at/before the
     /// caret) with `new` inside `element`, keeping the caret where the user left it.
     ///
@@ -190,14 +194,23 @@ enum AXInspector {
         var textSettable: DarwinBoolean = false
         AXUIElementIsAttributeSettable(element, kAXSelectedTextRangeAttribute as CFString, &selectable)
         AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &textSettable)
-        if selectable.boolValue, textSettable.boolValue, setSelectedRange(found, on: element),
+        var pid: pid_t = 0
+        AXUIElementGetPid(element, &pid)
+        if !selectedTextIgnored.contains(pid),
+           selectable.boolValue, textSettable.boolValue, setSelectedRange(found, on: element),
            AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, new as CFTypeRef) == .success {
             // Chromium/Electron apply AX writes asynchronously, so an immediate read
-            // still shows the old text — wait for the write to land before judging it.
-            if waitForValue(expected, on: element) {
+            // still shows the old text — wait briefly for it to land. Some Chromium
+            // editors report success but ignore AXSelectedText entirely, so keep this
+            // short and fall through to the whole-value write.
+            if waitForValue(expected, on: element, timeoutMs: 80) {
                 placeCaret(newCaret, on: element)
                 return true
             }
+            // Nothing changed at all → this app ignores the write; don't wait on it again.
+            var now: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &now) == .success,
+               (now as? String) == value { selectedTextIgnored.insert(pid) }
         }
 
         // 2) Whole-value write, then restore the caret.
@@ -208,25 +221,38 @@ enum AXInspector {
         return true
     }
 
-    /// Polls until the element's value equals `expected` (async AX writes), up to ~0.4 s.
-    private static func waitForValue(_ expected: String, on element: AXUIElement) -> Bool {
-        for attempt in 0..<16 {
+    /// Polls until the element's value equals `expected` (async AX writes).
+    /// The first read is immediate, so synchronous apps (AppKit) pay nothing.
+    private static func waitForValue(_ expected: String, on element: AXUIElement,
+                                     timeoutMs: UInt64 = 400) -> Bool {
+        let deadline = DispatchTime.now().uptimeNanoseconds + timeoutMs * 1_000_000
+        var sleepUs: useconds_t = 2_000
+        while true {
             var v: CFTypeRef?
             if AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &v) == .success,
                (v as? String) == expected { return true }
-            if attempt < 15 { usleep(25_000) }
+            if DispatchTime.now().uptimeNanoseconds >= deadline { return false }
+            usleep(sleepUs)
+            sleepUs = min(sleepUs * 2, 20_000)
         }
-        return false
     }
 
-    /// Puts the caret at `location` and re-asserts it: rich-text editors re-render
-    /// after a write and can reset the selection to the start a moment later.
+    /// Puts the caret at `location`. Rich-text editors (Chromium contenteditable) can
+    /// reset the selection to the start a moment after a write, so when the first
+    /// read-back doesn't match we keep re-asserting it briefly. Synchronous apps
+    /// match on the first read and return at once.
     private static func placeCaret(_ location: Int, on element: AXUIElement) {
         let target = NSRange(location: location, length: 0)
-        for _ in 0..<5 {
+        func landed() -> Bool {
+            guard let now = selectedRange(of: element) else { return true }
+            return now.location == location && now.length == 0
+        }
+        setSelectedRange(target, on: element)
+        if landed() { return }
+        for _ in 0..<6 {
+            usleep(15_000)
             setSelectedRange(target, on: element)
-            usleep(40_000)
-            if let now = selectedRange(of: element), now.location == location, now.length == 0 { return }
+            if landed() { return }
         }
     }
 
