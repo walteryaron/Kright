@@ -106,6 +106,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Self.keyboard.onWordCompleted = { word in
             DispatchQueue.main.async { Self.autoFixWord(word) }
         }
+        // Pay the one-time costs now, not on the first word the user fixes: the layout
+        // maps (~0.4 s) and the English bigram model (~0.8 s, trained off-thread).
+        // Main thread, because the layout/language caches aren't thread-safe.
+        DispatchQueue.main.async {
+            _ = GibberishDetector.shared
+            _ = LayoutConverter.suggest("ghbdtn")
+        }
         setupStatusItem()
 
         // Blind mode: pause capture and show a slashed-eye icon on password fields.
