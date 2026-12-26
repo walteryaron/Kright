@@ -146,6 +146,13 @@ enum AXInspector {
             element, kAXSelectedTextRangeAttribute as CFString, value) == .success
     }
 
+    /// Whether the last occurrence of `word` in `value` is followed by whitespace.
+    static func spaceFollows(word: String, in value: String) -> Bool {
+        guard let r = value.range(of: word, options: .backwards),
+              r.upperBound < value.endIndex else { return false }
+        return value[r.upperBound].isWhitespace
+    }
+
     /// Where the caret should land after `old` (at `found`) is replaced by `new`
     /// while it sat at `caret`. Pure, so it can be unit-tested.
     static func caretAfterReplace(caret: Int?, found: NSRange, newLength: Int) -> Int {
@@ -216,9 +223,23 @@ enum AXInspector {
         // 2) Whole-value write, then restore the caret.
         restoreSelection()
         guard setValue(expected, on: element).ok else { return false }
-        _ = waitForValue(expected, on: element)
+        if !waitForValue(expected, on: element) {
+            // Rich-text fields (Chromium contenteditable) drop a trailing plain space
+            // when the value is written. A no-break space survives and looks the same.
+            let trimmed = String(expected.reversed().drop(while: { $0 == " " }).reversed())
+            if trimmed != expected, currentValue(of: element) == trimmed {
+                let kept = trimmed + String(repeating: "\u{00A0}", count: expected.count - trimmed.count)
+                if setValue(kept, on: element).ok { _ = waitForValue(kept, on: element) }
+            }
+        }
         placeCaret(newCaret, on: element)
         return true
+    }
+
+    private static func currentValue(of element: AXUIElement) -> String? {
+        var v: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &v) == .success
+            ? (v as? String) : nil
     }
 
     /// Polls until the element's value equals `expected` (async AX writes).
