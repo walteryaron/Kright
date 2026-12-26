@@ -189,3 +189,24 @@ final class TrailingPunctuationTests: XCTestCase {
         XCTAssertEqual(WordValidator.isValid("HELLO", lang: "en"), true)
     }
 }
+
+
+final class SiblingLanguageTests: XCTestCase {
+    func testRussianAcceptsUkrainianWords() throws {
+        let en = "com.apple.keylayout.ABC", ru = "com.apple.keylayout.RussianWin"
+        let have = Set(KeyboardLanguage.enabledSources().map { $0.id })
+        try XCTSkipUnless(have.contains(en) && have.contains(ru)
+                          && WordValidator.spellLanguage(for: "uk") != nil
+                          && WordValidator.spellLanguage(for: "ru") != nil, "needs ABC+RussianWin and ru/uk dictionaries")
+        let deadline = Date().addingTimeInterval(10)
+        while !GibberishDetector.shared.ready, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        let s = try XCTUnwrap(LayoutConverter.suggest("dhexye"))
+        XCTAssertEqual(s.converted, "вручну")
+        XCTAssertTrue(GibberishDetector.shared.looksWrongLayout(typed: "dhexye", converted: s.converted, fromLang: s.fromLang, toLang: s.toLang).wrong)
+    }
+    func testSiblings() {
+        XCTAssertEqual(GibberishDetector.siblingLanguages(of: "ru"), ["uk"])
+        XCTAssertEqual(GibberishDetector.siblingLanguages(of: "uk-UA"), ["ru"])
+        XCTAssertTrue(GibberishDetector.siblingLanguages(of: "en").isEmpty)
+    }
+}
