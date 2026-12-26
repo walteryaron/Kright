@@ -15,13 +15,17 @@ enum KeyboardLayoutMap {
     private static var shiftedCache: [String: [UInt16: String]] = [:]
 
     static func convert(_ text: String, fromID: String, toID: String) -> String? {
-        let fromReverse = reverseMap(fromID)   // char → keycode (source layout)
-        let toForward = forwardMap(toID)        // keycode → char (target layout)
-        guard !fromReverse.isEmpty, !toForward.isEmpty else { return nil }
+        let fromReverse = reverseMap(fromID)   // char → (keycode, shifted) in the source layout
+        let toBase = forwardMap(toID)           // keycode → char, no modifiers
+        let toShifted = shiftedForwardMap(toID) // keycode → char with Shift (also Caps Lock letters)
+        guard !fromReverse.isEmpty, !toBase.isEmpty else { return nil }
 
         var changed = false
         let result = String(text.map { ch -> Character in
-            if let kc = fromReverse[String(ch)], let mapped = toForward[kc]?.first {
+            // Keep the layer: "G" is Shift+g, so it becomes the target's Shift layer
+            // ("П"), not a stray Latin letter inside a converted word.
+            if let key = fromReverse[String(ch)],
+               let mapped = (key.shifted ? toShifted[key.code] : toBase[key.code])?.first {
                 if mapped != ch { changed = true }
                 return mapped
             }
@@ -64,11 +68,13 @@ enum KeyboardLayoutMap {
         return map
     }
 
-    private static func reverseMap(_ sourceID: String) -> [String: UInt16] {
-        var map: [String: UInt16] = [:]
-        for (kc, ch) in forwardMap(sourceID) where map[ch] == nil {
-            map[ch] = kc
-        }
+    /// char → the key (and layer) that types it. Base layer wins when both layers
+    /// produce the same character; iteration is by key code so it's deterministic.
+    private static func reverseMap(_ sourceID: String) -> [String: (code: UInt16, shifted: Bool)] {
+        var map: [String: (code: UInt16, shifted: Bool)] = [:]
+        let base = forwardMap(sourceID), shifted = shiftedForwardMap(sourceID)
+        for kc in base.keys.sorted() { if let ch = base[kc], map[ch] == nil { map[ch] = (kc, false) } }
+        for kc in shifted.keys.sorted() { if let ch = shifted[kc], map[ch] == nil { map[ch] = (kc, true) } }
         return map
     }
 

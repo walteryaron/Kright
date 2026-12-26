@@ -223,7 +223,13 @@ final class KeyboardMonitor: ObservableObject {
         // typed characters come out wrong (garbage/<ffff>).
         let sourceID = KeyboardLanguage.currentSourceID()
         guard let ch = KeyboardLayoutMap.forwardMap(sourceID)[UInt16(keyCode)],
-              let c = ch.first else { return }
+              var c = ch.first else { return }
+        // Letters keep their case: Shift XOR Caps Lock selects the upper-case layer.
+        // Without this "Ghbdtn" was buffered as "ghbdtn", never matched the field's
+        // text, and capitalised words were silently skipped (or beeped on the hotkey).
+        if c.isLetter, flags.contains(.maskShift) != flags.contains(.maskAlphaShift),
+           let sc = KeyboardLayoutMap.shiftedForwardMap(sourceID)[UInt16(keyCode)]?.first,
+           sc.isLetter { c = sc }
         if c.isWhitespace { appendSpace() }
         else if c.isLetter { currentPhrase += String(c) }  // letters build up the phrase
         else if isLayoutDependentKey(keyCode: keyCode, current: c) {
