@@ -178,8 +178,11 @@ enum WordValidator {
     /// punctuation typed with the word ("еще.", "tot,") doesn't matter.
     static func isValid(_ word: String, lang: String) -> Bool? {
         guard let language = spellLanguage(for: lang) else { return nil }
-        let core = word.trimmingCharacters(in: CharacterSet.letters.inverted)
+        var core = word.trimmingCharacters(in: CharacterSet.letters.inverted)
         guard !core.isEmpty else { return nil }
+        // The checker treats an ALL-CAPS string as an acronym and accepts it ("GHBDTN"),
+        // which vetoed every shouted word. Judge the lower-case form instead.
+        if core.count > 1, core == core.uppercased() { core = core.lowercased() }
         let checker = NSSpellChecker.shared
         let range = checker.checkSpelling(of: core, startingAt: 0, language: language,
                                           wrap: false, inSpellDocumentWithTag: 0, wordCount: nil)
