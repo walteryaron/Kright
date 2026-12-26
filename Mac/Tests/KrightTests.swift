@@ -227,3 +227,19 @@ final class HotkeyShapeTests: XCTestCase {
         XCTAssertEqual(HotkeyManager.carbonModifiers(from: CGEventFlags([])), 0)
     }
 }
+
+
+final class SpaceFollowsTests: XCTestCase {
+    func testSpaceAfterWord() {
+        XCTAssertTrue(AXInspector.spaceFollows(word: "ghbdtn", in: "hi ghbdtn "))
+        XCTAssertTrue(AXInspector.spaceFollows(word: "ghbdtn", in: "ghbdtn world"))
+    }
+    func testNoSpaceYet() {
+        XCTAssertFalse(AXInspector.spaceFollows(word: "ghbdtn", in: "hi ghbdtn"))
+        XCTAssertFalse(AXInspector.spaceFollows(word: "ghbdtn", in: "hello"))
+    }
+    func testUsesLastOccurrence() {
+        XCTAssertFalse(AXInspector.spaceFollows(word: "ab", in: "ab ab"))
+        XCTAssertTrue(AXInspector.spaceFollows(word: "ab", in: "ab ab "))
+    }
+}
