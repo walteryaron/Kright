@@ -14,7 +14,24 @@ final class KeyboardMonitor: ObservableObject {
     /// phrase and knows precisely how many characters to delete. Resets on hard
     /// boundaries (Enter/Tab/Esc/arrows), not on Space. Independent of any AX
     /// value, which is why it works in Terminal/consoles.
-    private(set) var currentPhrase = ""
+    private(set) var currentPhrase = "" {
+        didSet { if currentPhrase.isEmpty { fixedTokens.removeAll() } }
+    }
+
+    /// Indices (space-separated tokens of `currentPhrase`) of words auto-fix already
+    /// converted, so the hotkey finishes the rest of the run without undoing them.
+    private(set) var fixedTokens = Set<Int>()
+
+    /// Auto-fix replaced `old` with `new` in the field: mirror that in the buffer (instead
+    /// of wiping it) and remember those words are done.
+    func noteFixed(old: String, new: String) {
+        guard let r = currentPhrase.range(of: old, options: .backwards) else { currentPhrase = ""; return }
+        let startIdx = currentPhrase[..<r.lowerBound].components(separatedBy: " ").count - 1
+        currentPhrase.replaceSubrange(r, with: new)
+        for i in 0..<new.components(separatedBy: " ").count { fixedTokens.insert(startIdx + i) }
+        let snap = currentPhrase
+        DispatchQueue.main.async { self.bufferSnapshot = snap }
+    }
 
     /// Main-thread mirror of `currentPhrase` for the debug Key Log, so the user can
     /// watch the buffer the fix hotkey will convert — the fastest way to spot a
@@ -24,6 +41,7 @@ final class KeyboardMonitor: ObservableObject {
     /// Call after a fix so the buffer reflects what's now in the field.
     func resetWord(to value: String = "") {
         currentPhrase = value
+        fixedTokens.removeAll()
         DispatchQueue.main.async { self.bufferSnapshot = value }
     }
 

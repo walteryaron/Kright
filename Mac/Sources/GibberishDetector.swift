@@ -149,6 +149,20 @@ final class GibberishDetector {
         var wrong = convScore > dst.threshold && typedScore < src.threshold
         let conf = (dst.confidence(convScore) + (1 - src.confidence(typedScore))) / 2
 
+        // The bigram model is weak on short words that repeat letters («обоих» scores
+        // just under the threshold). For a word of 5+ letters that is NOT a word where
+        // it was typed but IS one after conversion, the dictionaries are decisive.
+        if !wrong, typedScore < src.threshold, convScore > dst.threshold * 0.5,
+           converted.filter({ $0.isLetter }).count >= 5,
+           WordValidator.isValid(typed, lang: fromLang) == false {
+            let core = Self.wordCore(of: converted, matching: typed)
+            let asLetters = converted.trimmingCharacters(in: CharacterSet.letters.inverted)
+            let langs = [toLang] + Self.siblingLanguages(of: toLang)
+            if [core, asLetters].contains(where: { cand in langs.contains { WordValidator.isValid(cand, lang: $0) == true } }) {
+                wrong = true
+            }
+        }
+
         // The bigram model alone can't tell a short real word from gibberish
         // ("еще" → "tot", "был" → ",sk" both pass). A real dictionary is the final
         // say: a word that IS valid in the language it was typed in is never a layout
@@ -200,6 +214,9 @@ enum WordValidator {
         guard let language = spellLanguage(for: lang) else { return nil }
         var core = word.trimmingCharacters(in: CharacterSet.letters.inverted)
         guard !core.isEmpty else { return nil }
+        // A string with punctuation inside ("j,jb") isn't one word, and the checker only
+        // looks at its first token ("j" passes), so never call it valid.
+        if core.contains(where: { !$0.isLetter && $0 != "'" && $0 != "’" && $0 != "-" }) { return false }
         // The checker treats an ALL-CAPS string as an acronym and accepts it ("GHBDTN"),
         // which vetoed every shouted word. Judge the lower-case form instead.
         if core.count > 1, core == core.uppercased() { core = core.lowercased() }
