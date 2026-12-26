@@ -171,3 +171,21 @@ final class LayoutConverterPunctuationTests: XCTestCase {
         XCTAssertEqual(LayoutConverter.heToEnglish(LayoutConverter.enToHebrew(keys)), keys)
     }
 }
+
+final class TrailingPunctuationTests: XCTestCase {
+    func testKeepsTypedCommaWhenWordWithoutItIsValid() throws {
+        try XCTSkipUnless(WordValidator.spellLanguage(for: "ru") != nil, "no ru dictionary")
+        XCTAssertEqual(LayoutConverter.keepTypedTrailingPunctuation(typed: "ghbdtn,", converted: "приветб", toLang: "ru"), "привет,")
+        XCTAssertEqual(LayoutConverter.keepTypedTrailingPunctuation(typed: "ghbdtn.", converted: "приветю", toLang: "ru"), "привет.")
+    }
+    func testGenuineLetterEndingIsKept() throws {
+        try XCTSkipUnless(WordValidator.spellLanguage(for: "ru") != nil, "no ru dictionary")
+        XCTAssertEqual(LayoutConverter.keepTypedTrailingPunctuation(typed: "uhj,", converted: "гроб", toLang: "ru"), "гроб")
+        XCTAssertEqual(LayoutConverter.keepTypedTrailingPunctuation(typed: "ltkf.", converted: "делаю", toLang: "ru"), "делаю")
+    }
+    func testAllCapsIsNotTreatedAsAcronym() throws {
+        try XCTSkipUnless(WordValidator.spellLanguage(for: "en") != nil, "no en dictionary")
+        XCTAssertEqual(WordValidator.isValid("GHBDTN", lang: "en"), false)
+        XCTAssertEqual(WordValidator.isValid("HELLO", lang: "en"), true)
+    }
+}
