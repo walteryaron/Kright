@@ -210,3 +210,19 @@ final class SiblingLanguageTests: XCTestCase {
         XCTAssertTrue(GibberishDetector.siblingLanguages(of: "en").isEmpty)
     }
 }
+
+
+final class DotIsLetterTests: XCTestCase {
+    func testTrailingDotCanBeTheLetterYu() throws {
+        let en = "com.apple.keylayout.ABC", ru = "com.apple.keylayout.RussianWin"
+        let have = Set(KeyboardLanguage.enabledSources().map { $0.id })
+        try XCTSkipUnless(have.contains(en) && have.contains(ru) && WordValidator.spellLanguage(for: "ru") != nil, "needs ABC+RussianWin and ru dictionary")
+        let deadline = Date().addingTimeInterval(10)
+        while !GibberishDetector.shared.ready, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        for (typed, want) in [("rhfcye.", "красную"), ("dhexye.", "вручную"), ("ltkf.", "делаю")] {
+            let s = try XCTUnwrap(LayoutConverter.suggest(typed))
+            XCTAssertEqual(s.converted, want)
+            XCTAssertTrue(GibberishDetector.shared.looksWrongLayout(typed: typed, converted: s.converted, fromLang: s.fromLang, toLang: s.toLang).wrong, typed)
+        }
+    }
+}
