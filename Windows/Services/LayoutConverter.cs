@@ -57,7 +57,7 @@ public static class LayoutConverter
         bool typedIsLatin = latin > otherCount;
 
         var english = LanguageManager.FirstEnglish();
-        var other = LanguageManager.FirstNonEnglish();
+        var other = PickOther(unit, typedIsLatin);
         if (english is null || other is null) return null;
 
         string? converted = typedIsLatin
@@ -80,6 +80,25 @@ public static class LayoutConverter
 
         return new LayoutSuggestion(unit, converted!, from, to, full)
             { ToHkl = toHkl, FromLang = fromLang, ToLang = toLang };
+    }
+
+    /// <summary>The non-English layout to convert to/from. With several installed
+    /// (Russian + Hebrew…) a non-Latin word belongs to the layout whose keys actually
+    /// produce its letters — not blindly the first one, which mangles the other script.</summary>
+    private static InputLanguage? PickOther(string unit, bool typedIsLatin)
+    {
+        var candidates = LanguageManager.Enabled().Where(l => !l.IsEnglish).ToList();
+        if (candidates.Count <= 1 || typedIsLatin) return candidates.FirstOrDefault();
+        var wanted = unit.Where(char.IsLetter).Select(char.ToLowerInvariant).ToHashSet();
+        int Coverage(InputLanguage l)
+        {
+            var produced = new HashSet<char>();
+            foreach (var m in new[] { KeyboardLayoutMap.ForwardMap(l.Hkl), KeyboardLayoutMap.ShiftedForwardMap(l.Hkl) })
+                foreach (var v in m.Values)
+                    if (v.Length > 0) produced.Add(char.ToLowerInvariant(v[0]));
+            return wanted.Count(produced.Contains);
+        }
+        return candidates.OrderByDescending(Coverage).First();
     }
 
     public static bool IsHebrew(char c) => c >= 0x0590 && c <= 0x05FF;

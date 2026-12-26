@@ -24,6 +24,17 @@ All notable changes to **Kright** are documented here. The format is based on
   wrong too (likely why «оно» and «поэтому» seemed to be hit).
 - Windows keystroke replacement refuses to type if focus moved to another
   window or field, or a password field, in the meantime.
+- **Capitals and Shift symbols convert correctly** (macOS + Windows): `Ghbdtn`
+  used to become «Gривет» and `GHBDTN` was left alone; the Shift layer of the
+  keyboard is now mapped too. On macOS the typed-word buffer also keeps case, so
+  capitalised words are no longer skipped by auto-fix.
+- **macOS auto-fix keeps the space you typed** and works in Chromium/Electron
+  fields (async accessibility writes are awaited instead of misread as failure).
+  `GHBDTN`, `ghbdtn,` (comma stays a comma), `dhexye.` («вручную» — the `.` key is
+  «ю») and Ukrainian words typed on the Russian layout are handled.
+- With several non-English layouts installed, Windows now picks the one whose
+  keys actually produce the typed letters instead of always the first.
+- macOS: the first fix after launch no longer pays ~1 s of one-time setup.
 
 ### Planned
 - Onboarding + trust-focused Key Log on Windows (parity with macOS).
