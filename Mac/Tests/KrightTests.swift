@@ -131,3 +131,28 @@ final class LayoutConverterPunctuationTests: XCTestCase {
         XCTAssertEqual(LayoutConverter.heToEnglish(LayoutConverter.enToHebrew(keys)), keys)
     }
 }
+
+/// Case and Shift-layer handling needs the machine's real ABC + Russian layouts.
+final class ConvertCaseTests: XCTestCase {
+    private func ids() throws -> (en: String, ru: String) {
+        let en = "com.apple.keylayout.ABC", ru = "com.apple.keylayout.RussianWin"
+        let have = Set(KeyboardLanguage.enabledSources().map { $0.id })
+        try XCTSkipUnless(have.contains(en) && have.contains(ru), "needs ABC + RussianWin layouts")
+        return (en, ru)
+    }
+    func testCapitalisedWordKeepsItsCase() throws {
+        let (en, ru) = try ids()
+        XCTAssertEqual(KeyboardLayoutMap.convert("Ghbdtn", fromID: en, toID: ru), "Привет")
+        XCTAssertEqual(KeyboardLayoutMap.convert("GHBDTN", fromID: en, toID: ru), "ПРИВЕТ")
+        XCTAssertEqual(KeyboardLayoutMap.convert("Привет", fromID: ru, toID: en), "Ghbdtn")
+    }
+    func testShiftedPunctuationUsesTheShiftLayer() throws {
+        let (en, ru) = try ids()
+        XCTAssertEqual(KeyboardLayoutMap.convert("ghbdtn:", fromID: en, toID: ru), "приветЖ")
+        XCTAssertEqual(KeyboardLayoutMap.convert("Руддщ", fromID: ru, toID: en), "Hello")
+    }
+    func testLowercaseUnchanged() throws {
+        let (en, ru) = try ids()
+        XCTAssertEqual(KeyboardLayoutMap.convert("ghbdtn", fromID: en, toID: ru), "привет")
+    }
+}
