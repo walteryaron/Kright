@@ -34,6 +34,25 @@ final class LayoutConverterTests: XCTestCase {
     }
 }
 
+final class CaretAfterReplaceTests: XCTestCase {
+    func testCaretAfterTheReplacedWordMovesByLengthDelta() {
+        // "abc def|" → replace "def" (3..6) with "xy": caret 7→ 6 (shifts by -1).
+        XCTAssertEqual(AXInspector.caretAfterReplace(caret: 7, found: NSRange(location: 4, length: 3), newLength: 2), 6)
+    }
+
+    func testCaretInsideTheWordLandsAfterTheNewText() {
+        XCTAssertEqual(AXInspector.caretAfterReplace(caret: 5, found: NSRange(location: 4, length: 3), newLength: 3), 7)
+    }
+
+    func testCaretBeforeTheWordIsUntouched() {
+        XCTAssertEqual(AXInspector.caretAfterReplace(caret: 2, found: NSRange(location: 4, length: 3), newLength: 5), 2)
+    }
+
+    func testUnknownCaretEndsAfterTheNewText() {
+        XCTAssertEqual(AXInspector.caretAfterReplace(caret: nil, found: NSRange(location: 4, length: 3), newLength: 3), 7)
+    }
+}
+
 final class LanguageModelTests: XCTestCase {
 
     func testBundledModelsPresent() {
@@ -249,5 +268,18 @@ final class DictionaryDecidesTests: XCTestCase {
             let c = try XCTUnwrap(LayoutConverter.suggest(w))
             XCTAssertFalse(GibberishDetector.shared.looksWrongLayout(typed: w, converted: c.converted, fromLang: c.fromLang, toLang: c.toLang).wrong, w)
         }
+
+final class SpaceFollowsTests: XCTestCase {
+    func testSpaceAfterWord() {
+        XCTAssertTrue(AXInspector.spaceFollows(word: "ghbdtn", in: "hi ghbdtn "))
+        XCTAssertTrue(AXInspector.spaceFollows(word: "ghbdtn", in: "ghbdtn world"))
+    }
+    func testNoSpaceYet() {
+        XCTAssertFalse(AXInspector.spaceFollows(word: "ghbdtn", in: "hi ghbdtn"))
+        XCTAssertFalse(AXInspector.spaceFollows(word: "ghbdtn", in: "hello"))
+    }
+    func testUsesLastOccurrence() {
+        XCTAssertFalse(AXInspector.spaceFollows(word: "ab", in: "ab ab"))
+        XCTAssertTrue(AXInspector.spaceFollows(word: "ab", in: "ab ab "))
     }
 }

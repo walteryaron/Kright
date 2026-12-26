@@ -178,7 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let token = value.trimmingCharacters(in: .whitespacesAndNewlines)
             if !token.isEmpty, !token.contains(where: { $0.isWhitespace }),
                let s = LayoutConverter.suggestPhrase(token), s.isMeaningful,
-               AXInspector.setValue(s.converted, on: element).ok {
+               AXInspector.replace(token, with: s.converted, in: value, on: element) {
                 keyboard.resetWord(to: s.converted)
                 switchKeyboard(to: s)
                 return
@@ -195,11 +195,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         if let (element, value) = AXInspector.focusedValue() {
-            if let range = value.range(of: typed, options: .backwards) {
-                // Buffer matches the field — a clean AX write that swaps just that
-                // run inside the value.
-                let full = value.replacingCharacters(in: range, with: s.converted)
-                if AXInspector.setValue(full, on: element).ok {
+            if value.contains(typed) {
+                // Buffer matches the field — swap just that run inside the value,
+                // keeping the caret where it was (no jump to the field's start).
+                if AXInspector.replace(typed, with: s.converted, in: value, on: element) {
                     keyboard.resetWord(to: s.converted)
                     switchKeyboard(to: s)
                     return
@@ -256,27 +255,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 typed: word, converted: s.converted, fromLang: s.fromLang, toLang: s.toLang).wrong
         else { return }
 
-        // Editable field: swap the just-typed word in the value (space untouched).
-        if let (element, value) = AXInspector.focusedValue() {
-            if let range = value.range(of: word, options: .backwards) {
-                let full = value.replacingCharacters(in: range, with: s.converted)
-                if AXInspector.setValue(full, on: element).ok {
-                    keyboard.resetWord(); switchKeyboard(to: s); return
-                }
-            } else if !value.isEmpty {
-                // The word isn't in the field → the buffer is stale (focus moved
-                // unseen). Don't blind-delete into an unrelated field; just resync.
-                keyboard.resetWord(); return
-            }
+        // Editable field: swap the just-typed word in the value, keeping the space.
+        // The app may not have inserted that space yet (we run on the key-down, and
+        // Chromium/Electron apply input late); writing before it lands would
+        // overwrite it. So wait briefly for "word␠" to appear in the value.
+        if let (element, value) = AXInspector.focusedValue(), !value.isEmpty {
+            applyAutoFix(word: word, s: s, element: element, value: value, attempt: 0)
+            return
         }
-        // Read-only field (terminal/console): delete the word + its trailing
-        // space and retype the conversion, then switch layout.
+        keystrokeAutoFix(word: word, s: s)
+    }
+
+    /// Read-only field (terminal/console), or one that rejected the AX write: delete
+    /// the word + its trailing space and retype the conversion, then switch layout.
+    private static func keystrokeAutoFix(word: String, s: LayoutSuggestion) {
         let replacement = s.converted + " "
         let deleteCount = word.count + 1
         DispatchQueue.global(qos: .userInitiated).async {
             KeystrokeReplacer.replaceLastWord(originalLength: deleteCount, replacement: replacement)
         }
         keyboard.resetWord(); switchKeyboard(to: s)
+    }
+
+    private static let autoFixMaxAttempts = 20          // × 6 ms ≈ 120 ms
+
+    /// Polls (without blocking the main run loop or the event tap) until the space the
+    /// user just typed shows up after `word`, then replaces the word. If it never does,
+    /// appends the space ourselves so the field ends up as if nothing went wrong.
+    private static func applyAutoFix(word: String, s: LayoutSuggestion, element: AXUIElement,
+                                     value: String, attempt: Int) {
+        if !AXInspector.spaceFollows(word: word, in: value), attempt < autoFixMaxAttempts {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(6)) {
+                // Re-read; if focus moved to another field meanwhile, give up quietly.
+                guard let (el, v) = AXInspector.focusedValue(), CFEqual(el, element) else {
+                    keyboard.resetWord(); return
+                }
+                applyAutoFix(word: word, s: s, element: el, value: v, attempt: attempt + 1)
+            }
+            return
+        }
+        guard value.contains(word) else {
+            // The word isn't in the field → the buffer is stale (focus moved
+            // unseen). Don't blind-delete into an unrelated field; just resync.
+            keyboard.resetWord(); return
+        }
+        // The space never arrived and the word ends the field → add it for the user.
+        let addSpace = !AXInspector.spaceFollows(word: word, in: value) && value.hasSuffix(word)
+        let replacement = addSpace ? s.converted + " " : s.converted
+        if AXInspector.replace(word, with: replacement, in: value, on: element) {
+            keyboard.resetWord(); switchKeyboard(to: s)
+        } else {
+            keystrokeAutoFix(word: word, s: s)      // editable but rejects AX writes
+        }
     }
 
     // MARK: - Status item
