@@ -226,3 +226,28 @@ final class DotIsLetterTests: XCTestCase {
         }
     }
 }
+
+
+final class DictionaryDecidesTests: XCTestCase {
+    func testWordWithInnerPunctuationIsNotADictionaryWord() throws {
+        try XCTSkipUnless(WordValidator.spellLanguage(for: "en") != nil, "no en dictionary")
+        XCTAssertEqual(WordValidator.isValid("j,jb[", lang: "en"), false)
+    }
+    func testBorderlineWordIsPromotedByTheDictionary() throws {
+        let en = "com.apple.keylayout.ABC", ru = "com.apple.keylayout.RussianWin"
+        let have = Set(KeyboardLanguage.enabledSources().map { $0.id })
+        try XCTSkipUnless(have.contains(en) && have.contains(ru)
+                          && WordValidator.spellLanguage(for: "ru") != nil
+                          && WordValidator.spellLanguage(for: "en") != nil, "needs layouts and dictionaries")
+        let deadline = Date().addingTimeInterval(10)
+        while !GibberishDetector.shared.ready, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        let s = try XCTUnwrap(LayoutConverter.suggest("j,jb["))
+        XCTAssertEqual(s.converted, "обоих")
+        XCTAssertTrue(GibberishDetector.shared.looksWrongLayout(typed: "j,jb[", converted: s.converted, fromLang: s.fromLang, toLang: s.toLang).wrong)
+        // ...without turning ordinary tech words into Russian.
+        for w in ["kubectl", "alexey", "docker"] {
+            let c = try XCTUnwrap(LayoutConverter.suggest(w))
+            XCTAssertFalse(GibberishDetector.shared.looksWrongLayout(typed: w, converted: c.converted, fromLang: c.fromLang, toLang: c.toLang).wrong, w)
+        }
+    }
+}
