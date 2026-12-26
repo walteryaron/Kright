@@ -158,13 +158,17 @@ final class GibberishDetector {
         if wrong {
             if WordValidator.isValid(typed, lang: fromLang) == true { wrong = false }
             else {
+                // Two readings of a trailing punctuation key: punctuation ("привет,") or
+                // a letter ("вручную" — the "." key is "ю"). The word is real if EITHER
+                // reading is a dictionary word, in the target language or its sibling.
                 let core = Self.wordCore(of: converted, matching: typed)
-                if WordValidator.isValid(core, lang: toLang) == false,
-                   // Ukrainian/Russian share the same keys for most letters, so a word
-                   // typed on the Russian layout may be a real Ukrainian one ("вручну").
-                   !Self.siblingLanguages(of: toLang).contains(where: { WordValidator.isValid(core, lang: $0) == true }) {
-                    wrong = false
+                let asLetters = converted.trimmingCharacters(in: CharacterSet.letters.inverted)
+                let langs = [toLang] + Self.siblingLanguages(of: toLang)
+                let realWord = [core, asLetters].contains { cand in
+                    langs.contains { WordValidator.isValid(cand, lang: $0) == true }
                 }
+                let checkable = langs.contains { WordValidator.spellLanguage(for: $0) != nil }
+                if checkable, !realWord { wrong = false }
             }
         }
         return (wrong, wrong ? conf : 0)
