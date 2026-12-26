@@ -121,6 +121,16 @@ final class GibberishDetector {
         return String(c[lo..<hi])
     }
 
+    /// Languages written with (almost) the same Cyrillic keys; a conversion valid in one
+    /// of them is accepted even if the layout's own language doesn't know the word.
+    static func siblingLanguages(of lang: String) -> [String] {
+        switch String(lang.lowercased().prefix(2)) {
+        case "ru": return ["uk"]
+        case "uk": return ["ru"]
+        default: return []
+        }
+    }
+
     /// The model for a BCP-47 language code (English is the runtime-trained one).
     private func model(for lang: String) -> BigramModel? {
         let code = String(lang.lowercased().prefix(2))
@@ -147,8 +157,14 @@ final class GibberishDetector {
         // bigram verdict alone.
         if wrong {
             if WordValidator.isValid(typed, lang: fromLang) == true { wrong = false }
-            else if WordValidator.isValid(Self.wordCore(of: converted, matching: typed), lang: toLang) == false {
-                wrong = false
+            else {
+                let core = Self.wordCore(of: converted, matching: typed)
+                if WordValidator.isValid(core, lang: toLang) == false,
+                   // Ukrainian/Russian share the same keys for most letters, so a word
+                   // typed on the Russian layout may be a real Ukrainian one ("вручну").
+                   !Self.siblingLanguages(of: toLang).contains(where: { WordValidator.isValid(core, lang: $0) == true }) {
+                    wrong = false
+                }
             }
         }
         return (wrong, wrong ? conf : 0)
