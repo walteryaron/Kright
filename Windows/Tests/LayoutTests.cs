@@ -80,6 +80,38 @@ public class LayoutConverterPunctuationTests
         => Assert.False(LayoutConverter.IsHebrew(c));
 }
 
+public class LayerConversionTests
+{
+    // A tiny stand-in for ABC / Russian: g,h on VK 0x47/0x48 plus Shift symbols on 0xBA.
+    private static readonly Dictionary<uint, string> EnBase = new() { [0x47] = "g", [0x48] = "h", [0xBA] = ";", [0xBF] = "/" };
+    private static readonly Dictionary<uint, string> EnShift = new() { [0x47] = "G", [0x48] = "H", [0xBA] = ":", [0xBF] = "?" };
+    private static readonly Dictionary<uint, string> RuBase = new() { [0x47] = "п", [0x48] = "р", [0xBA] = "ж", [0xBF] = "." };
+    private static readonly Dictionary<uint, string> RuShift = new() { [0x47] = "П", [0x48] = "Р", [0xBA] = "Ж", [0xBF] = "," };
+
+    [Fact]
+    public void Capitals_KeepTheirCase()
+    {
+        Assert.Equal("Пр", KeyboardLayoutMap.Convert("Gh", EnBase, EnShift, RuBase, RuShift));
+        Assert.Equal("ПР", KeyboardLayoutMap.Convert("GH", EnBase, EnShift, RuBase, RuShift));
+        Assert.Equal("Gh", KeyboardLayoutMap.Convert("Пр", RuBase, RuShift, EnBase, EnShift));
+    }
+
+    [Fact]
+    public void ShiftLayerSymbols_FollowTheirKey()
+    {
+        Assert.Equal("прЖ", KeyboardLayoutMap.Convert("gh:", EnBase, EnShift, RuBase, RuShift));
+        Assert.Equal("пр,", KeyboardLayoutMap.Convert("gh?", EnBase, EnShift, RuBase, RuShift));
+    }
+
+    [Fact]
+    public void LowercaseUnchanged() =>
+        Assert.Equal("пр", KeyboardLayoutMap.Convert("gh", EnBase, EnShift, RuBase, RuShift));
+
+    [Fact]
+    public void NothingMapped_ReturnsNull() =>
+        Assert.Null(KeyboardLayoutMap.Convert("123", EnBase, EnShift, RuBase, RuShift));
+}
+
 public class LanguageManagerTests
 {
     [Theory]
