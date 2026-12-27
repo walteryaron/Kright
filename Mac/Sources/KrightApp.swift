@@ -189,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // monitor), NOT the field's AX value — terminals expose their whole
         // buffer as the value, which made us delete far too much.
         let typed = keyboard.currentPhrase
-        guard let s = LayoutConverter.suggestPhrase(typed), s.isMeaningful else {
+        guard let s = LayoutConverter.suggestRun(typed, fixedTokens: keyboard.fixedTokens), s.isMeaningful else {
             NSSound.beep()
             return
         }
@@ -255,26 +255,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 typed: word, converted: s.converted, fromLang: s.fromLang, toLang: s.toLang).wrong
         else { return }
 
+        // The run was typed on one wrong layout, so short words before this one ("d" in
+        // "d j,jb[ …") were mistyped too — but auto-fix can't judge a 1–3 letter word on
+        // its own. Take them along when each is not a word as typed and is one converted.
+        let (oldRun, newRun) = retroactiveRun(before: word, converted: s)
+
         // Editable field: swap the just-typed word in the value, keeping the space.
         // The app may not have inserted that space yet (we run on the key-down, and
         // Chromium/Electron apply input late); writing before it lands would
         // overwrite it. So wait briefly for "word␠" to appear in the value.
         if let (element, value) = AXInspector.focusedValue(), !value.isEmpty {
-            applyAutoFix(word: word, s: s, element: element, value: value, attempt: 0)
+            applyAutoFix(old: oldRun, new: newRun, s: s, element: element, value: value, attempt: 0)
             return
         }
-        keystrokeAutoFix(word: word, s: s)
+        keystrokeAutoFix(old: oldRun, new: newRun, s: s)
+    }
+
+    /// Earlier short Latin(-or-other) words of the current typed run that belong to the
+    /// same mistake. Returns the text to replace and its replacement (just `word` and
+    /// its conversion when there is nothing to take along).
+    private static func retroactiveRun(before word: String, converted s: LayoutSuggestion) -> (String, String) {
+        let phrase = keyboard.currentPhrase
+        guard let r = phrase.range(of: word + " ", options: .backwards) else { return (word, s.converted) }
+        let before = phrase[..<r.lowerBound].split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+        let typedIsLatin = word.contains { LayoutConverter.isLatin($0) }
+        var take: [(typed: String, conv: String)] = []
+        for tok in before.reversed().prefix(3) {
+            let letters = tok.filter { $0.isLetter }
+            guard !letters.isEmpty, letters.count <= 3,
+                  letters.allSatisfy({ LayoutConverter.isLatin($0) == typedIsLatin }),
+                  let t = LayoutConverter.suggestToken(tok), t.isMeaningful
+            else { break }
+            let langs = [s.toLang] + GibberishDetector.siblingLanguages(of: s.toLang)
+            let isReal: Bool
+            if letters.count == 1 {
+                // The spell checker calls every single letter a word, so judge by the few
+                // real one-letter Russian words ("в", "к", "с", "и", "о", "у", "я", "а")
+                // and never touch English "a"/"I".
+                isReal = langs.contains { $0.hasPrefix("ru") || $0.hasPrefix("uk") }
+                    && "авикосуя".contains(t.converted.lowercased().filter { $0.isLetter })
+                    && !["a", "i"].contains(letters.lowercased())
+            } else {
+                isReal = WordValidator.isValid(tok, lang: s.fromLang) != true
+                    && langs.contains { WordValidator.isValid(t.converted, lang: $0) == true }
+            }
+            guard isReal else { break }         // stop at the first word that isn't clearly part of it
+            take.insert((tok, t.converted), at: 0)
+        }
+        guard !take.isEmpty else { return (word, s.converted) }
+        let old = (take.map { $0.typed } + [word]).joined(separator: " ")
+        let new = (take.map { $0.conv } + [s.converted]).joined(separator: " ")
+        return (old, new)
     }
 
     /// Read-only field (terminal/console), or one that rejected the AX write: delete
     /// the word + its trailing space and retype the conversion, then switch layout.
-    private static func keystrokeAutoFix(word: String, s: LayoutSuggestion) {
-        let replacement = s.converted + " "
-        let deleteCount = word.count + 1
+    private static func keystrokeAutoFix(old: String, new: String, s: LayoutSuggestion) {
+        let replacement = new + " "
+        let deleteCount = old.count + 1
         DispatchQueue.global(qos: .userInitiated).async {
             KeystrokeReplacer.replaceLastWord(originalLength: deleteCount, replacement: replacement)
         }
-        keyboard.resetWord(); switchKeyboard(to: s)
+        keyboard.noteFixed(old: old, new: new); switchKeyboard(to: s)
     }
 
     private static let autoFixMaxAttempts = 20          // × 6 ms ≈ 120 ms
@@ -282,30 +324,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Polls (without blocking the main run loop or the event tap) until the space the
     /// user just typed shows up after `word`, then replaces the word. If it never does,
     /// appends the space ourselves so the field ends up as if nothing went wrong.
-    private static func applyAutoFix(word: String, s: LayoutSuggestion, element: AXUIElement,
+    private static func applyAutoFix(old: String, new: String, s: LayoutSuggestion, element: AXUIElement,
                                      value: String, attempt: Int) {
-        if !AXInspector.spaceFollows(word: word, in: value), attempt < autoFixMaxAttempts {
+        if !AXInspector.spaceFollows(word: old, in: value), attempt < autoFixMaxAttempts {
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(6)) {
                 // Re-read; if focus moved to another field meanwhile, give up quietly.
                 guard let (el, v) = AXInspector.focusedValue(), CFEqual(el, element) else {
                     keyboard.resetWord(); return
                 }
-                applyAutoFix(word: word, s: s, element: el, value: v, attempt: attempt + 1)
+                applyAutoFix(old: old, new: new, s: s, element: el, value: v, attempt: attempt + 1)
             }
             return
         }
-        guard value.contains(word) else {
+        guard value.contains(old) else {
             // The word isn't in the field → the buffer is stale (focus moved
             // unseen). Don't blind-delete into an unrelated field; just resync.
             keyboard.resetWord(); return
         }
         // The space never arrived and the word ends the field → add it for the user.
-        let addSpace = !AXInspector.spaceFollows(word: word, in: value) && value.hasSuffix(word)
-        let replacement = addSpace ? s.converted + " " : s.converted
-        if AXInspector.replace(word, with: replacement, in: value, on: element) {
-            keyboard.resetWord(); switchKeyboard(to: s)
+        let addSpace = !AXInspector.spaceFollows(word: old, in: value) && value.hasSuffix(old)
+        let replacement = addSpace ? new + " " : new
+        if AXInspector.replace(old, with: replacement, in: value, on: element) {
+            keyboard.noteFixed(old: old, new: new); switchKeyboard(to: s)
         } else {
-            keystrokeAutoFix(word: word, s: s)      // editable but rejects AX writes
+            keystrokeAutoFix(old: old, new: new, s: s)      // editable but rejects AX writes
         }
     }
 

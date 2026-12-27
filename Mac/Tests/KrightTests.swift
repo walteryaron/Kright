@@ -268,6 +268,8 @@ final class DictionaryDecidesTests: XCTestCase {
             let c = try XCTUnwrap(LayoutConverter.suggest(w))
             XCTAssertFalse(GibberishDetector.shared.looksWrongLayout(typed: w, converted: c.converted, fromLang: c.fromLang, toLang: c.toLang).wrong, w)
         }
+    }
+}
 
 final class SpaceFollowsTests: XCTestCase {
     func testSpaceAfterWord() {
@@ -281,5 +283,16 @@ final class SpaceFollowsTests: XCTestCase {
     func testUsesLastOccurrence() {
         XCTAssertFalse(AXInspector.spaceFollows(word: "ab", in: "ab ab"))
         XCTAssertTrue(AXInspector.spaceFollows(word: "ab", in: "ab ab "))
+    }
+}
+
+final class RunConversionTests: XCTestCase {
+    func testSuggestRunSkipsFixedWordsAndConvertsShortOnes() throws {
+        let en = "com.apple.keylayout.ABC", ru = "com.apple.keylayout.RussianWin"
+        let have = Set(KeyboardLanguage.enabledSources().map { $0.id })
+        try XCTSkipUnless(have.contains(en) && have.contains(ru), "needs ABC + RussianWin layouts")
+        XCTAssertEqual(LayoutConverter.suggestRun("d обоих режимах ", fixedTokens: [1, 2])?.converted, "в обоих режимах ")
+        XCTAssertEqual(LayoutConverter.suggestRun("d j,jb[ режимах ", fixedTokens: [2])?.converted, "в обоих режимах ")
+        XCTAssertNil(LayoutConverter.suggestRun("привет ", fixedTokens: [0]))
     }
 }

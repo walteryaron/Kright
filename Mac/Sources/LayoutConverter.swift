@@ -90,17 +90,46 @@ enum LayoutConverter {
         return core + String(t[(t.count - k)...])
     }
 
+    /// Converts one short token that `suggest` would refuse (it needs 3 letters) — used
+    /// when the surrounding run is already known to be mistyped ("d" → "в").
+    static func suggestToken(_ token: String) -> LayoutSuggestion? {
+        build(unit: token, within: token, minLetters: 1)
+    }
+
+    /// Like `suggestPhrase`, but leaves the words auto-fix already converted (by token
+    /// index, tokens split on single spaces) alone and converts every other word on its
+    /// own, so a run like "d обоих режимах" or "d j,jb[ режимах" can be finished with
+    /// the hotkey without turning the already-correct Cyrillic back into Latin.
+    static func suggestRun(_ phrase: String, fixedTokens: Set<Int>) -> LayoutSuggestion? {
+        if fixedTokens.isEmpty { return suggestPhrase(phrase) }
+        let tokens = phrase.components(separatedBy: " ")
+        var out: [String] = []
+        var first: LayoutSuggestion?
+        for (i, tok) in tokens.enumerated() {
+            if fixedTokens.contains(i) { out.append(tok); continue }
+            if let s = suggestToken(tok), s.isMeaningful {
+                if first == nil { first = s }
+                out.append(s.converted)
+            } else { out.append(tok) }
+        }
+        guard let f = first else { return nil }
+        let joined = out.joined(separator: " ")
+        return LayoutSuggestion(original: phrase, converted: joined, fullReplacement: joined,
+                                fromLayout: f.fromLayout, toLayout: f.toLayout, toLayoutID: f.toLayoutID,
+                                fromLang: f.fromLang, toLang: f.toLang)
+    }
+
     /// Shared core: decide the conversion direction from the letters in `unit`,
     /// convert the whole `unit` (spaces and other non-mapped chars pass through),
     /// and rebuild `fullText` with `unit` swapped in place.
-    private static func build(unit: String, within fullText: String) -> LayoutSuggestion? {
+    private static func build(unit: String, within fullText: String, minLetters: Int = 3) -> LayoutSuggestion? {
         guard unit.count <= 240 else { return nil }
 
         // Direction is decided by Latin vs ANY non-Latin script (Hebrew, Cyrillic,
         // Greek, Arabic…), so it works for any installed layout pair — not just
         // Hebrew. (For Hebrew/Latin input the counts are identical to before.)
         let letters = unit.filter { $0.isLetter }
-        guard letters.count >= 3 else { return nil }
+        guard letters.count >= minLetters else { return nil }
         let latinCount = letters.filter(isLatin).count
         let otherCount = letters.count - latinCount
         guard latinCount != otherCount else { return nil }
