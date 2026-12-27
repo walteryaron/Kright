@@ -56,6 +56,40 @@ enum LayoutConverter {
         return build(unit: phrase, within: phrase)
     }
 
+    /// The non-English layout to convert to/from. With several (Russian + Hebrew…)
+    /// a non-Latin word belongs to the layout whose keys actually produce its
+    /// letters — not blindly the first one, which mangles the other script.
+    private static func pickOther(for letters: [Character], typedIsLatin: Bool) -> InputSource? {
+        let candidates = KeyboardLanguage.enabledSources().filter { !$0.lang.hasPrefix("en") }
+        guard candidates.count > 1, !typedIsLatin else { return candidates.first }
+        let wanted = Set(letters.map { Character($0.lowercased()) })
+        func coverage(_ src: InputSource) -> Int {
+            let produced = Set(KeyboardLayoutMap.forwardMap(src.id).values.compactMap { $0.first })
+            return wanted.filter { produced.contains($0) }.count
+        }
+        return candidates.max { coverage($0) < coverage($1) }
+    }
+
+    /// "ghbdtn," converts key-for-key to "приветб" — the comma key is "б" in Russian —
+    /// but the user almost certainly typed a real comma. When the trailing
+    /// punctuation-keys-turned-letters make the word invalid yet the word without
+    /// them is valid, keep what was typed ("привет,"). A genuine word ending in
+    /// that letter ("хлеб" from "[ktb,") is valid as a whole and left alone.
+    static func keepTypedTrailingPunctuation(typed: String, converted: String, toLang: String) -> String {
+        let t = Array(typed), c = Array(converted)
+        guard t.count == c.count else { return converted }
+        var k = 0
+        while k < t.count, k < 3, !t[t.count - 1 - k].isLetter, c[c.count - 1 - k].isLetter { k += 1 }
+        guard k > 0, k < t.count else { return converted }
+        let core = String(c[0..<(c.count - k)])
+        func lastToken(_ x: String) -> String {
+            x.split(whereSeparator: { $0.isWhitespace }).last.map(String.init) ?? x
+        }
+        guard WordValidator.isValid(lastToken(core), lang: toLang) == true,
+              WordValidator.isValid(lastToken(converted), lang: toLang) == false else { return converted }
+        return core + String(t[(t.count - k)...])
+    }
+
     /// Shared core: decide the conversion direction from the letters in `unit`,
     /// convert the whole `unit` (spaces and other non-mapped chars pass through),
     /// and rebuild `fullText` with `unit` swapped in place.
@@ -77,7 +111,7 @@ enum LayoutConverter {
         // Hebrew w → ׳). The built-in table is a Hebrew-only fallback for when a
         // source's layout data can't be read.
         let english = KeyboardLanguage.firstEnglish()
-        let other = KeyboardLanguage.firstNonEnglish()
+        let other = pickOther(for: Array(letters), typedIsLatin: typedIsLatin)
 
         let convertedOpt: String?
         let from: String, to: String, toID: String?, fromLang: String, toLang: String
@@ -96,7 +130,8 @@ enum LayoutConverter {
                 ? KeyboardLayoutMap.convert(unit, fromID: other!.id, toID: english!.id) : nil
             convertedOpt = real ?? (hebrewScript ? heToEnglish(unit) : nil)
         }
-        guard let converted = convertedOpt else { return nil }
+        guard var converted = convertedOpt else { return nil }
+        converted = keepTypedTrailingPunctuation(typed: unit, converted: converted, toLang: toLang)
 
         // Rebuild the full value with only the converted unit swapped, so Replace
         // doesn't wipe the rest of the field.

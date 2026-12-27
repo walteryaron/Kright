@@ -247,7 +247,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// default. The hotkey path is unchanged.
     static func autoFixWord(_ word: String) {
         guard UserDefaults.standard.bool(forKey: "auto_fix") else { return }
-        guard !isDisabled, !privacy.sensitive, word.count >= 2 else { return }
+        // ≥3 letters (the converter's own minimum). Short real words like "еще"
+        // or "был" are vetoed by the spell checker inside the detector.
+        guard !isDisabled, !privacy.sensitive,
+              word.filter({ $0.isLetter }).count >= 3 else { return }
         guard let s = LayoutConverter.suggest(word), s.isMeaningful else { return }
         guard GibberishDetector.shared.looksWrongLayout(
                 typed: word, converted: s.converted, fromLang: s.fromLang, toLang: s.toLang).wrong

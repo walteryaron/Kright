@@ -59,6 +59,123 @@ final class LanguageModelTests: XCTestCase {
     }
 }
 
+final class TrailingPunctuationTests: XCTestCase {
+    func testKeepsTypedCommaWhenWordWithoutItIsValid() throws {
+        try XCTSkipUnless(WordValidator.spellLanguage(for: "ru") != nil, "no ru dictionary")
+        XCTAssertEqual(LayoutConverter.keepTypedTrailingPunctuation(typed: "ghbdtn,", converted: "приветб", toLang: "ru"), "привет,")
+        XCTAssertEqual(LayoutConverter.keepTypedTrailingPunctuation(typed: "ghbdtn.", converted: "приветю", toLang: "ru"), "привет.")
+    }
+    func testGenuineLetterEndingIsKept() throws {
+        try XCTSkipUnless(WordValidator.spellLanguage(for: "ru") != nil, "no ru dictionary")
+        XCTAssertEqual(LayoutConverter.keepTypedTrailingPunctuation(typed: "uhj,", converted: "гроб", toLang: "ru"), "гроб")
+        XCTAssertEqual(LayoutConverter.keepTypedTrailingPunctuation(typed: "ltkf.", converted: "делаю", toLang: "ru"), "делаю")
+    }
+    func testAllCapsIsNotTreatedAsAcronym() throws {
+        try XCTSkipUnless(WordValidator.spellLanguage(for: "en") != nil, "no en dictionary")
+        XCTAssertEqual(WordValidator.isValid("GHBDTN", lang: "en"), false)
+        XCTAssertEqual(WordValidator.isValid("HELLO", lang: "en"), true)
+    }
+}
+
+final class SiblingLanguageTests: XCTestCase {
+    func testRussianAcceptsUkrainianWords() throws {
+        let en = "com.apple.keylayout.ABC", ru = "com.apple.keylayout.RussianWin"
+        let have = Set(KeyboardLanguage.enabledSources().map { $0.id })
+        try XCTSkipUnless(have.contains(en) && have.contains(ru)
+                          && WordValidator.spellLanguage(for: "uk") != nil
+                          && WordValidator.spellLanguage(for: "ru") != nil, "needs ABC+RussianWin and ru/uk dictionaries")
+        let deadline = Date().addingTimeInterval(10)
+        while !GibberishDetector.shared.ready, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        let s = try XCTUnwrap(LayoutConverter.suggest("dhexye"))
+        XCTAssertEqual(s.converted, "вручну")
+        XCTAssertTrue(GibberishDetector.shared.looksWrongLayout(typed: "dhexye", converted: s.converted, fromLang: s.fromLang, toLang: s.toLang).wrong)
+    }
+    func testSiblings() {
+        XCTAssertEqual(GibberishDetector.siblingLanguages(of: "ru"), ["uk"])
+        XCTAssertEqual(GibberishDetector.siblingLanguages(of: "uk-UA"), ["ru"])
+        XCTAssertTrue(GibberishDetector.siblingLanguages(of: "en").isEmpty)
+    }
+}
+
+final class DotIsLetterTests: XCTestCase {
+    func testTrailingDotCanBeTheLetterYu() throws {
+        let en = "com.apple.keylayout.ABC", ru = "com.apple.keylayout.RussianWin"
+        let have = Set(KeyboardLanguage.enabledSources().map { $0.id })
+        try XCTSkipUnless(have.contains(en) && have.contains(ru) && WordValidator.spellLanguage(for: "ru") != nil, "needs ABC+RussianWin and ru dictionary")
+        let deadline = Date().addingTimeInterval(10)
+        while !GibberishDetector.shared.ready, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        for (typed, want) in [("rhfcye.", "красную"), ("dhexye.", "вручную"), ("ltkf.", "делаю")] {
+            let s = try XCTUnwrap(LayoutConverter.suggest(typed))
+            XCTAssertEqual(s.converted, want)
+            XCTAssertTrue(GibberishDetector.shared.looksWrongLayout(typed: typed, converted: s.converted, fromLang: s.fromLang, toLang: s.toLang).wrong, typed)
+        }
+    }
+}
+
+final class DictionaryDecidesTests: XCTestCase {
+    func testWordWithInnerPunctuationIsNotADictionaryWord() throws {
+        try XCTSkipUnless(WordValidator.spellLanguage(for: "en") != nil, "no en dictionary")
+        XCTAssertEqual(WordValidator.isValid("j,jb[", lang: "en"), false)
+    }
+    func testBorderlineWordIsPromotedByTheDictionary() throws {
+        let en = "com.apple.keylayout.ABC", ru = "com.apple.keylayout.RussianWin"
+        let have = Set(KeyboardLanguage.enabledSources().map { $0.id })
+        try XCTSkipUnless(have.contains(en) && have.contains(ru)
+                          && WordValidator.spellLanguage(for: "ru") != nil
+                          && WordValidator.spellLanguage(for: "en") != nil, "needs layouts and dictionaries")
+        let deadline = Date().addingTimeInterval(10)
+        while !GibberishDetector.shared.ready, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        let s = try XCTUnwrap(LayoutConverter.suggest("j,jb["))
+        XCTAssertEqual(s.converted, "обоих")
+        XCTAssertTrue(GibberishDetector.shared.looksWrongLayout(typed: "j,jb[", converted: s.converted, fromLang: s.fromLang, toLang: s.toLang).wrong)
+        // ...without turning ordinary tech words into Russian.
+        for w in ["kubectl", "alexey", "docker"] {
+            let c = try XCTUnwrap(LayoutConverter.suggest(w))
+            XCTAssertFalse(GibberishDetector.shared.looksWrongLayout(typed: w, converted: c.converted, fromLang: c.fromLang, toLang: c.toLang).wrong, w)
+        }
+    }
+}
+
+final class WordValidatorTests: XCTestCase {
+    func testWordCoreDropsTypedPunctuation() {
+        XCTAssertEqual(GibberishDetector.wordCore(of: "приветб", matching: "ghbdtn,"), "привет")
+        XCTAssertEqual(GibberishDetector.wordCore(of: "привет", matching: "ghbdtn"), "привет")
+    }
+
+    func testSystemDictionaryKnowsCommonWords() throws {
+        guard WordValidator.spellLanguage(for: "ru") != nil else { throw XCTSkip("no ru dictionary") }
+        XCTAssertEqual(WordValidator.isValid("еще", lang: "ru"), true)
+        XCTAssertEqual(WordValidator.isValid("ghbdtn", lang: "en"), false)
+    }
+
+    /// Regression: short real Russian words ("еще", "был", "оно", "поэтому") must
+    /// never be reported as wrong-layout, while real wrong-layout words still are.
+    func testRealRussianWordsAreNotLayoutMistakes() throws {
+        let sources = KeyboardLanguage.enabledSources()
+        guard sources.contains(where: { $0.lang.hasPrefix("en") }),
+              sources.contains(where: { $0.lang.hasPrefix("ru") }),
+              WordValidator.spellLanguage(for: "ru") != nil else {
+            throw XCTSkip("needs English + Russian layouts and the ru dictionary")
+        }
+        let detector = GibberishDetector.shared
+        let deadline = Date().addingTimeInterval(20)
+        while !detector.ready, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        XCTAssertTrue(detector.ready)
+
+        func wrong(_ w: String) -> Bool {
+            guard let s = LayoutConverter.suggest(w), s.isMeaningful else { return false }
+            return detector.looksWrongLayout(typed: w, converted: s.converted,
+                                             fromLang: s.fromLang, toLang: s.toLang).wrong
+        }
+        for w in ["еще", "был", "оно", "поэтому", "что", "это", "привет", "Еще", "еще."] {
+            XCTAssertFalse(wrong(w), "\(w) is a real word, not a layout mistake")
+        }
+        for w in ["ghbdtn", "ghbdtn,", "gj'njve"] {
+            XCTAssertTrue(wrong(w), "\(w) is Russian typed on the English layout")
+        }
+    }
+}
+
 final class KeyboardLanguageTests: XCTestCase {
 
     func testLatinLanguages() {
