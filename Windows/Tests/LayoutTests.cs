@@ -80,37 +80,6 @@ public class LayoutConverterPunctuationTests
         => Assert.False(LayoutConverter.IsHebrew(c));
 }
 
-public class LanguageManagerTests
-{
-    [Theory]
-    [InlineData("en", true)]
-    [InlineData("EN", true)]
-    [InlineData("fr", true)]
-    [InlineData("de", true)]
-    [InlineData("es", true)]
-    [InlineData("", true)]      // unknown → don't disrupt
-    public void IsLatinLanguage_LatinScripts(string code, bool expected)
-        => Assert.Equal(expected, LanguageManager.IsLatinLanguage(code));
-
-    [Theory]
-    [InlineData("he")]
-    [InlineData("iw")]
-    [InlineData("ar")]
-    [InlineData("fa")]
-    [InlineData("ru")]
-    [InlineData("uk")]
-    [InlineData("el")]
-    [InlineData("hy")]
-    [InlineData("ka")]
-    [InlineData("zh")]
-    [InlineData("ja")]
-    [InlineData("ko")]
-    [InlineData("th")]
-    [InlineData("hi")]
-    public void IsLatinLanguage_NonLatinScripts(string code)
-        => Assert.False(LanguageManager.IsLatinLanguage(code));
-}
-
 public class LayerConversionTests
 {
     // A tiny stand-in for ABC / Russian: g,h on VK 0x47/0x48 plus Shift symbols on 0xBA.
@@ -141,4 +110,35 @@ public class LayerConversionTests
     [Fact]
     public void NothingMapped_ReturnsNull() =>
         Assert.Null(KeyboardLayoutMap.Convert("123", EnBase, EnShift, RuBase, RuShift));
+}
+
+public class LanguageManagerTests
+{
+    [Theory]
+    [InlineData("en", true)]
+    [InlineData("EN", true)]
+    [InlineData("fr", true)]
+    [InlineData("de", true)]
+    [InlineData("es", true)]
+    [InlineData("", true)]      // unknown → don't disrupt
+    public void IsLatinLanguage_LatinScripts(string code, bool expected)
+        => Assert.Equal(expected, LanguageManager.IsLatinLanguage(code));
+
+    [Theory]
+    [InlineData("he")]
+    [InlineData("iw")]
+    [InlineData("ar")]
+    [InlineData("fa")]
+    [InlineData("ru")]
+    [InlineData("uk")]
+    [InlineData("el")]
+    [InlineData("hy")]
+    [InlineData("ka")]
+    [InlineData("zh")]
+    [InlineData("ja")]
+    [InlineData("ko")]
+    [InlineData("th")]
+    [InlineData("hi")]
+    public void IsLatinLanguage_NonLatinScripts(string code)
+        => Assert.False(LanguageManager.IsLatinLanguage(code));
 }
