@@ -34,6 +34,21 @@ final class LayoutConverterTests: XCTestCase {
     }
 }
 
+final class SpaceFollowsTests: XCTestCase {
+    func testSpaceAfterWord() {
+        XCTAssertTrue(AXInspector.spaceFollows(word: "ghbdtn", in: "hi ghbdtn "))
+        XCTAssertTrue(AXInspector.spaceFollows(word: "ghbdtn", in: "ghbdtn world"))
+    }
+    func testNoSpaceYet() {
+        XCTAssertFalse(AXInspector.spaceFollows(word: "ghbdtn", in: "hi ghbdtn"))
+        XCTAssertFalse(AXInspector.spaceFollows(word: "ghbdtn", in: "hello"))
+    }
+    func testUsesLastOccurrence() {
+        XCTAssertFalse(AXInspector.spaceFollows(word: "ab", in: "ab ab"))
+        XCTAssertTrue(AXInspector.spaceFollows(word: "ab", in: "ab ab "))
+    }
+}
+
 final class CaretAfterReplaceTests: XCTestCase {
     func testCaretAfterTheReplacedWordMovesByLengthDelta() {
         // "abc def|" → replace "def" (3..6) with "xy": caret 7→ 6 (shifts by -1).
@@ -148,20 +163,5 @@ final class LayoutConverterPunctuationTests: XCTestCase {
         // Every punctuation key: EN→HE→EN must return to original.
         let keys = ";',./" + "`" + "w"
         XCTAssertEqual(LayoutConverter.heToEnglish(LayoutConverter.enToHebrew(keys)), keys)
-    }
-}
-
-final class SpaceFollowsTests: XCTestCase {
-    func testSpaceAfterWord() {
-        XCTAssertTrue(AXInspector.spaceFollows(word: "ghbdtn", in: "hi ghbdtn "))
-        XCTAssertTrue(AXInspector.spaceFollows(word: "ghbdtn", in: "ghbdtn world"))
-    }
-    func testNoSpaceYet() {
-        XCTAssertFalse(AXInspector.spaceFollows(word: "ghbdtn", in: "hi ghbdtn"))
-        XCTAssertFalse(AXInspector.spaceFollows(word: "ghbdtn", in: "hello"))
-    }
-    func testUsesLastOccurrence() {
-        XCTAssertFalse(AXInspector.spaceFollows(word: "ab", in: "ab ab"))
-        XCTAssertTrue(AXInspector.spaceFollows(word: "ab", in: "ab ab "))
     }
 }
